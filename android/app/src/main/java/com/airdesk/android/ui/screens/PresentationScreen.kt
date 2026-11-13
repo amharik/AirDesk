@@ -38,11 +38,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewAssetLoader
 import com.airdesk.android.AppViewModel
 import com.airdesk.android.BuildConfig
+import com.airdesk.android.input.AndroidInputRouter
+import com.airdesk.android.input.AndroidTrackpadSurface
+import com.airdesk.android.input.InputLease
+import com.airdesk.android.input.InputLeaseRegistry
 import com.airdesk.android.remote.AndroidSSHService
 import com.airdesk.android.remote.RemoteSSHHostBridge
 import com.airdesk.android.workspace.AndroidWorkspaceHost
 import com.airdesk.android.workspace.DisplaySessionSnapshot
 import java.io.ByteArrayInputStream
+import java.util.UUID
+import kotlinx.coroutines.awaitCancellation
 
 @Suppress("DEPRECATION")
 @SuppressLint("SetJavaScriptEnabled")
@@ -60,9 +66,48 @@ fun PresentationScreen(viewModel: AppViewModel) {
     val remoteController = viewModel.remoteTerminalService
     var showRemoteSettings by remember { mutableStateOf(false) }
     var snapshot by remember(session) { mutableStateOf(session.snapshot()) }
+    var trackpadEnabled by remember { mutableStateOf(false) }
+    val inputLeases = remember(session) { InputLeaseRegistry() }
+    val inputOwner = viewModel.identity?.deviceId ?: "android-local"
+    val inputRouter = remember(session, host) {
+        AndroidInputRouter(
+            leases = inputLeases,
+            frameSink = { frame ->
+                host.sendPointerMove(frame.x.toDouble(), frame.y.toDouble(), frame.buttonMask)
+            },
+        )
+    }
 
     LaunchedEffect(Unit) {
         viewModel.ensureRemoteTerminalService()
+    }
+
+    LaunchedEffect(trackpadEnabled) {
+        if (!trackpadEnabled) {
+            inputRouter.cancel()
+            return@LaunchedEffect
+        }
+        val now = System.currentTimeMillis()
+        val workspaceId = session.snapshot().workspace
+        val lease = InputLease(
+            leaseId = UUID.randomUUID().toString(),
+            controllerDeviceId = inputOwner,
+            workspaceId = workspaceId,
+            applicationId = "airdesk.presentation",
+            sessionId = session.sessionId,
+            epochLow = 0,
+            issuedAtEpochMillis = now,
+            expiresAtEpochMillis = now + 8 * 60 * 60 * 1_000L,
+            auditId = UUID.randomUUID().toString(),
+        )
+        inputLeases.grant(lease)
+        inputRouter.activate(lease.leaseId, inputOwner)
+        try {
+            awaitCancellation()
+        } finally {
+            inputRouter.cancel()
+            inputLeases.remove(lease.leaseId)
+        }
     }
 
     LaunchedEffect(remoteProfile) {
@@ -140,8 +185,13 @@ fun PresentationScreen(viewModel: AppViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Presentation", style = MaterialTheme.typography.headlineMedium)
-            OutlinedButton(onClick = { showRemoteSettings = true }) {
-                Text("SSH setup")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { trackpadEnabled = !trackpadEnabled }) {
+                    Text(if (trackpadEnabled) "Trackpad on" else "Trackpad")
+                }
+                OutlinedButton(onClick = { showRemoteSettings = true }) {
+                    Text("SSH setup")
+                }
             }
         }
         Text(
@@ -287,6 +337,13 @@ fun PresentationScreen(viewModel: AppViewModel) {
                     }
                 },
             )
+            if (trackpadEnabled) {
+                AndroidTrackpadSurface(
+                    router = inputRouter,
+                    modifier = Modifier.fillMaxSize(),
+                    onClick = { x, y, button -> host.sendPointerClick(x, y, button) },
+                )
+            }
         }
     }
 
