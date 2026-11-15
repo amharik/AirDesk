@@ -661,9 +661,11 @@ Do not start P3-04/05 crypto extraction before P3-03 fixture equality and P0-05 
 - The Android presentation screen renders the current projected-window state, title, surface revision and compute location.
 - Web: full `npm run check` passed; 311 tests across 47 files, including 5 `remote-window-projection.test.ts` cases.
 - iOS: full `xcodebuild test` passed; 573 tests, 1 skipped, 0 failures, including 5 `WindowProjectionTests` cases and a fake Cast adapter lifecycle test.
-- Android: `testDebugUnitTest lintDebug assembleDebug` passed; 171 unit tests, including 5 `WindowProjectionTest` cases.
+- Android: `testDebugUnitTest lintDebug assembleDebug` passed; 174 unit tests, including 5 `WindowProjectionTest` cases.
 - P4-12 currently projects identity and surface state; it does not transport window pixels to a live Cast/browser/Android receiver. Physical Cast/browser/display qualification, real target rendering and hardware display gates remain unclaimed.
 - Physical display testing is owner-promoted as of 2026-11-13. The iPad Pro is active on the tailnet at `100.101.255.88` but is not advertising `_airplay._tcp`; P4-12/P5-09 execution remains blocked pending AirPlay receiver mode, not demoted.
+- 2026-11-15 Android TV result: `living-room-tv` (`100.82.138.41`, `globe`, Android 8.0, `armeabi-v7a`, 1920x1080) accepted the debug APK over ADB. The first launch crashed because the APK has no 32-bit shared-core library; `CoreFFISmoke` now detects the missing binding and falls back to native paths instead of crashing. The DesktopShell then rendered at 1920x1080 and the trackpad overlay gesture path kept the process alive. This validates a direct Android display target, not Cast/AirPlay, remote sender-to-target window-pixel transport or window-sling restore.
+- `family-room-tv` (`100.86.103.42`) remains offline, so it could not be used for the Android Cast target test.
 
 ### P4-06 verification evidence
 
