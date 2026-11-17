@@ -55,6 +55,7 @@ enum ConnectionStage: String, Equatable, Sendable {
 
 enum CursorAction: Equatable {
     case move(dx: CGFloat, dy: CGFloat)
+    case moveTo(x: CGFloat, y: CGFloat)
     case click(count: Int)
     case rightClick
     case dragBegan
@@ -672,6 +673,10 @@ final class SessionCoordinator: ObservableObject {
             let point = pointer.move(delta: CGSize(width: dx, height: dy), viewport: viewport)
             dispatcher.move(to: point)
             localCursor.move(to: point)
+        case .moveTo(let x, let y):
+            pointer.setPosition(CGPoint(x: x, y: y))
+            dispatcher.move(to: pointer.position)
+            localCursor.move(to: pointer.position)
         case .click(let count):
             dispatcher.click(button: 0, count: count)
             if settings.hapticsEnabled { Haptics.shared.click() }

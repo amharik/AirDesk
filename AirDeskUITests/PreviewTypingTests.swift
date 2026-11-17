@@ -21,7 +21,7 @@ final class PreviewTypingTests: XCTestCase {
         XCTAssertTrue(previewDesktop.isEnabled, "Preview Desktop button is disabled")
         previewDesktop.tap()
 
-        XCTAssertTrue(app.staticTexts["Desktop Preview"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons["Close preview"].waitForExistence(timeout: 15), app.debugDescription)
 
         let webView = app.webViews.firstMatch
         XCTAssertTrue(webView.waitForExistence(timeout: 25), app.debugDescription)

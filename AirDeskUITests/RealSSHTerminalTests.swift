@@ -70,7 +70,7 @@ final class RealSSHTerminalTests: XCTestCase {
         let previewDesktop = app.buttons["Preview Desktop"]
         XCTAssertTrue(previewDesktop.waitForExistence(timeout: 15), app.debugDescription)
         previewDesktop.tap()
-        XCTAssertTrue(app.staticTexts["Desktop Preview"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons["Close preview"].waitForExistence(timeout: 15), app.debugDescription)
 
         XCTAssertTrue(
             waitForProbe(app, containing: "terminal.engine=ssh", timeout: 45),
