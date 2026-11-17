@@ -45,6 +45,7 @@ import com.journeyapps.barcodescanner.BarcodeEncoder
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.airdesk.android.ui.components.LabeledValue
+import com.airdesk.android.ui.components.ScreenHeader
 import com.airdesk.android.ui.components.SectionCard
 import com.airdesk.android.ui.components.StatusBadge
 import com.airdesk.android.ui.formatEpochSeconds
@@ -58,6 +59,7 @@ fun HomeScreen(viewModel: AppViewModel) {
     var peerLabel by rememberSaveable { mutableStateOf("") }
     var irohCodeInput by rememberSaveable { mutableStateOf("") }
     var irohPinInput by rememberSaveable { mutableStateOf("") }
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
     val qrScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         result.contents?.let { scanned ->
             irohCodeInput = scanned
@@ -69,27 +71,23 @@ fun HomeScreen(viewModel: AppViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
             .selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("AirDesk", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            "Android device-agent baseline",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        ScreenHeader(
+            title = "Connect",
+            subtitle = "Pair this device with your computer. Keep both devices nearby.",
         )
 
-        SectionCard(
-            title = "Pairing status",
-            subtitle = "AD-PAIR-1 now runs over direct Iroh with SAS confirmation. " +
-                "The legacy local offer remains for diagnostics only.",
-        ) {
+        SectionCard(title = "How it works") {
             Text(
-                "Direct pairing uses authenticated Iroh endpoint binding, no relay. " +
-                    "Use the direct pairing section below for a secure session.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "1. Show a code on this device.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "2. Scan or enter it on your computer.",
+                style = MaterialTheme.typography.bodyMedium,
             )
         }
 
@@ -110,41 +108,42 @@ fun HomeScreen(viewModel: AppViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedButton(onClick = viewModel::saveDisplayName) {
-                    Text("Save display name")
+                    Text("Save name")
                 }
-                SelectionContainer {
+                if (showAdvanced) {
+                    SelectionContainer {
+                        LabeledValue(
+                            label = "Device ID",
+                            value = identity.deviceId,
+                            monospace = true,
+                        )
+                    }
                     LabeledValue(
-                        label = "Device ID",
-                        value = identity.deviceId,
+                        label = "Public key (base64url SPKI)",
+                        value = identity.publicKeyBase64Url,
                         monospace = true,
+                        maxLines = 3,
                     )
-                }
-                LabeledValue(
-                    label = "Public key (base64url SPKI)",
-                    value = identity.publicKeyBase64Url,
-                    monospace = true,
-                    maxLines = 3,
-                )
-                OutlinedButton(
-                    onClick = {
-                        copyToClipboard(context, "AirDesk public key", identity.publicKeyBase64Url)
-                    },
-                ) {
-                    Text("Copy public key")
+                    OutlinedButton(
+                        onClick = {
+                            copyToClipboard(context, "AirDesk public key", identity.publicKeyBase64Url)
+                        },
+                    ) {
+                        Text("Copy public key")
+                    }
                 }
             }
         }
 
         SectionCard(
-            title = "Direct pairing over Iroh",
-            subtitle = "AD-PAIR-1 runs over an encrypted, direct Iroh endpoint with " +
-                "no relay dependency. Compare the six-digit code on both devices before trusting.",
+            title = "Pair a computer",
+            subtitle = "Show a code here, then scan it on your computer. Compare the six-digit number before connecting.",
         ) {
             val directCode = viewModel.irohCode
             val sas = viewModel.irohShortAuthenticationString
             viewModel.irohRoleLabel?.let { role ->
                 Text(
-                    "Role: $role",
+                    if (role == "Host") "This device is showing a code." else "This device is entering a code.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -153,37 +152,42 @@ fun HomeScreen(viewModel: AppViewModel) {
                 val pin = viewModel.irohPin
                 if (pin != null) {
                     LabeledValue(
-                        label = "Pairing PIN",
+                        label = "PIN",
                         value = pin,
                         monospace = true,
+                    )
+                    Text(
+                        "Enter this PIN on your computer.",
+                        style = MaterialTheme.typography.bodySmall,
                     )
                     OutlinedButton(
                         onClick = {
                             copyToClipboard(context, "AirDesk pairing PIN", pin)
                         },
                     ) {
-                        Text("Copy pairing PIN")
+                        Text("Copy PIN")
                     }
                 } else {
                     QrCodeImage(directCode)
-                }
-                LabeledValue(
-                    label = "Pairing code",
-                    value = "Share this code with the other device",
-                    monospace = false,
-                )
-                SelectionContainer {
                     Text(
-                        directCode,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        "Scan this code on your computer.",
+                        style = MaterialTheme.typography.bodySmall,
                     )
+                }
+                if (showAdvanced) {
+                    SelectionContainer {
+                        Text(
+                            directCode,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        )
+                    }
                 }
                 OutlinedButton(
                     onClick = {
                         copyToClipboard(context, "AirDesk direct pairing code", directCode)
                     },
                 ) {
-                    Text("Copy pairing code")
+                    Text("Copy code")
                 }
             }
             if (sas != null) {
@@ -195,7 +199,7 @@ fun HomeScreen(viewModel: AppViewModel) {
                 OutlinedTextField(
                     value = viewModel.irohVerificationCode,
                     onValueChange = viewModel::updateIrohVerificationCode,
-                    label = { Text("Confirm code shown on the other device") },
+                    label = { Text("Enter the code shown on the other device") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -203,26 +207,26 @@ fun HomeScreen(viewModel: AppViewModel) {
                     onClick = viewModel::confirmIrohShortAuthenticationString,
                     enabled = viewModel.irohVerificationCode.length == 6,
                 ) {
-                    Text("Confirm and trust peer")
+                    Text("Pair")
                 }
             } else if (directCode == null) {
                 OutlinedButton(
                     onClick = { viewModel.startIrohHost(AdPairCodec.MODE_QR_SECRET) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Create QR pairing code (host)")
+                    Text("Show a code")
                 }
                 OutlinedButton(
                     onClick = { viewModel.startIrohHost(AdPairCodec.MODE_PIN) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Create PIN pairing code (host)")
+                    Text("Show a PIN")
                 }
             }
             OutlinedTextField(
                 value = irohCodeInput,
                 onValueChange = { irohCodeInput = it },
-                label = { Text("Paste pairing code from the host") },
+                label = { Text("Paste a code") },
                 minLines = 3,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -231,7 +235,7 @@ fun HomeScreen(viewModel: AppViewModel) {
                 onValueChange = {
                     irohPinInput = it.filter(Char::isDigit).take(6)
                 },
-                label = { Text("Six-digit PIN (PIN pairing codes only)") },
+                label = { Text("Six-digit PIN (if needed)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -252,7 +256,7 @@ fun HomeScreen(viewModel: AppViewModel) {
                     },
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("Scan QR")
+                    Text("Scan code")
                 }
                 Button(
                     onClick = {
@@ -264,7 +268,7 @@ fun HomeScreen(viewModel: AppViewModel) {
                     enabled = irohCodeInput.isNotBlank() && sas == null,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("Join pairing")
+                    Text("Connect")
                 }
             }
             Text(
@@ -280,13 +284,22 @@ fun HomeScreen(viewModel: AppViewModel) {
                 onClick = viewModel::cancelIrohPairing,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Cancel direct pairing")
+                Text("Cancel")
             }
         }
+
+        OutlinedButton(
+            onClick = { showAdvanced = !showAdvanced },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(if (showAdvanced) "Hide advanced details" else "Advanced details")
+        }
+
+        if (showAdvanced) {
         SectionCard(
             title = "Local pairing offer",
             subtitle = "Human-readable UI JSON (adfp / version 0.1 / kind pairing-offer). " +
-                "A separate canonical ADFP FlatBuffers envelope is validated in Diagnostics. " +
+                "A separate canonical ADFP FlatBuffers envelope is validated in Help & diagnostics. " +
                 "Expires after ${PairingValidator.OFFER_LIFETIME_SECONDS / 60} minutes.",
         ) {
             if (offer == null) {
@@ -394,6 +407,7 @@ fun HomeScreen(viewModel: AppViewModel) {
                 }
             }
         }
+        }
     }
 }
 
@@ -432,7 +446,7 @@ private fun PeerRow(peer: PeerRecord, onRevoke: () -> Unit) {
             maxLines = 1,
         )
         LabeledValue("Paired", formatEpochSeconds(peer.pairedAtEpochSeconds))
-        LabeledValue("Capabilities", peer.capabilities.size.toString())
+        LabeledValue("Abilities", peer.capabilities.size.toString())
         if (!peer.revoked) {
             TextButton(onClick = onRevoke) {
                 Text("Revoke locally", color = MaterialTheme.colorScheme.error)

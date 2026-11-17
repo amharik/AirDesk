@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -33,7 +34,10 @@ import com.airdesk.android.ui.components.SectionCard
 import com.airdesk.android.ui.components.StatusBadge
 
 @Composable
-fun CapabilitiesScreen(viewModel: AppViewModel) {
+fun CapabilitiesScreen(
+    viewModel: AppViewModel,
+    onBack: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -52,31 +56,34 @@ fun CapabilitiesScreen(viewModel: AppViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Capabilities", style = MaterialTheme.typography.headlineMedium)
+        if (onBack != null) {
+            TextButton(onClick = onBack) {
+                Text("Back")
+            }
+        }
+        Text("Device abilities", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "Availability and authorization are separate. Pairing does not grant a capability, " +
-                "and no grants or leases are issued in this baseline.",
+            "See what this device can do. Allowing a device to connect does not grant these abilities.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         SectionCard(
-            title = "Camera permission",
-            subtitle = "Android permission state is read from the platform and shown without being " +
-                "collapsed into authorization.",
+            title = "Camera",
+            subtitle = "Used when you scan a pairing code.",
         ) {
             LabeledValue(
-                "android.permission.CAMERA",
-                if (cameraGranted) "granted" else "not granted",
+                "Camera access",
+                if (cameraGranted) "Allowed" else "Not allowed",
             )
             if (!cameraGranted) {
                 Button(onClick = {
                     permissionLauncher.launch(Manifest.permission.CAMERA)
                 }) {
-                    Text("Request camera permission")
+                    Text("Allow camera")
                 }
             }
         }
@@ -97,7 +104,7 @@ private fun CapabilityCard(capability: CapabilityDescriptor) {
             AvailabilityBadge(capability.availability)
             AuthorizationBadge(capability.authorization)
         }
-        LabeledValue("cap_uri", capability.capUri, monospace = true)
+        LabeledValue("Identifier", capability.capUri, monospace = true)
         Text(capability.summary, style = MaterialTheme.typography.bodySmall)
         Text(
             "Permissions: " + capability.permissions.ifEmpty { listOf("none") }.joinToString(),
@@ -120,7 +127,16 @@ private fun AvailabilityBadge(availability: Availability) {
         Availability.RESTRICTED -> badgeColors(0xFFB35C00)
         Availability.UNAVAILABLE -> badgeColors(0xFF7A7A7A)
     }
-    StatusBadge("availability: ${availability.name.lowercase()}", colors.first, colors.second)
+    StatusBadge(
+        when (availability) {
+            Availability.AVAILABLE -> "Available"
+            Availability.BUSY -> "In use"
+            Availability.RESTRICTED -> "Restricted"
+            Availability.UNAVAILABLE -> "Unavailable"
+        },
+        colors.first,
+        colors.second,
+    )
 }
 
 @Composable
@@ -131,7 +147,16 @@ private fun AuthorizationBadge(authorization: Authorization) {
         Authorization.DENIED -> badgeColors(0xFF9B2C2C)
         Authorization.REVOKED -> badgeColors(0xFF6D1B1B)
     }
-    StatusBadge("authorization: ${authorization.name.lowercase()}", colors.first, colors.second)
+    StatusBadge(
+        when (authorization) {
+            Authorization.UNGRANTED -> "Not allowed"
+            Authorization.GRANTED -> "Allowed"
+            Authorization.DENIED -> "Denied"
+            Authorization.REVOKED -> "Revoked"
+        },
+        colors.first,
+        colors.second,
+    )
 }
 
 @Composable
