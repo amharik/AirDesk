@@ -14,6 +14,8 @@ final class RemoteTerminalController {
     var onEvent: ((RemoteTerminalEvent) -> Void)?
 
     private var session: SSHPTYSession?
+    private var daemonLink: SSHDaemonTerminalLink?
+    private var daemonSession: PersistentTerminalSession?
     private var readerTask: Task<Void, Never>?
     private var flushTask: Task<Void, Never>?
     private var pending = Data()
@@ -68,7 +70,80 @@ final class RemoteTerminalController {
         onEvent?(.ready)
     }
 
+    func startPersistent(configuration: SSHDaemonTerminalConfiguration) async throws {
+        stop()
+
+        generation += 1
+        let token = generation
+        let link = SSHDaemonTerminalLink(configuration: configuration)
+        let session = PersistentTerminalSession(
+            sessionId: configuration.sessionId,
+            clientId: configuration.clientId,
+            leaseId: configuration.leaseId,
+            transport: link
+        )
+        daemonLink = link
+        daemonSession = session
+        pending.removeAll(keepingCapacity: true)
+
+        readerTask = Task { [weak self] in
+            do {
+                for try await frame in link.frames {
+                    guard !Task.isCancelled else { return }
+                    let events = try await session.receive(frame)
+                    for event in events {
+                        self?.receive(event, token: token)
+                    }
+                }
+                self?.finish(token: token, error: nil)
+            } catch is CancellationError {
+                return
+            } catch {
+                self?.finish(token: token, error: error)
+            }
+        }
+
+        connectingToken = token
+        do {
+            try await link.connect()
+            try await session.attach(after: configuration.afterSequence)
+        } catch {
+            connectingToken = nil
+            if token == generation {
+                readerTask?.cancel()
+                readerTask = nil
+                daemonLink = nil
+                daemonSession = nil
+                generation += 1
+            }
+            await link.close()
+            throw error
+        }
+
+        guard token == generation else {
+            connectingToken = nil
+            await link.close()
+            throw CancellationError()
+        }
+
+        connectingToken = nil
+        isRunning = true
+        onEvent?(.ready)
+    }
+
     func write(_ data: Data) {
+        if let daemonSession {
+            guard isRunning, !data.isEmpty else { return }
+            let token = generation
+            Task { [weak self] in
+                do {
+                    try await daemonSession.write(data)
+                } catch {
+                    self?.finish(token: token, error: error)
+                }
+            }
+            return
+        }
         guard let session, isRunning, !data.isEmpty else { return }
         let token = generation
         Task { [weak self] in
@@ -81,6 +156,21 @@ final class RemoteTerminalController {
     }
 
     func resize(columns: Int, rows: Int) {
+        if let daemonSession {
+            guard isRunning else { return }
+            let token = generation
+            Task { [weak self] in
+                do {
+                    try await daemonSession.resize(
+                        columns: UInt32(clamping: columns),
+                        rows: UInt32(clamping: rows)
+                    )
+                } catch {
+                    self?.finish(token: token, error: error)
+                }
+            }
+            return
+        }
         guard let session, isRunning else { return }
         let token = generation
         Task { [weak self] in
@@ -97,6 +187,9 @@ final class RemoteTerminalController {
         connectingToken = nil
         let session = self.session
         self.session = nil
+        let daemonLink = self.daemonLink
+        self.daemonLink = nil
+        self.daemonSession = nil
         isRunning = false
         readerTask?.cancel()
         readerTask = nil
@@ -106,6 +199,22 @@ final class RemoteTerminalController {
 
         if let session {
             Task { await session.close() }
+        }
+        if let daemonLink {
+            Task { await daemonLink.close() }
+        }
+    }
+
+    private func receive(_ event: PersistentTerminalEvent, token: Int) {
+        switch event {
+        case .data(let data, _):
+            receive(data, token: token)
+        case .exit(_, let message):
+            finish(token: token, message: message ?? "The remote terminal ended.")
+        case .error(let message):
+            finish(token: token, message: message)
+        case .attached, .command, .detached:
+            break
         }
     }
 
@@ -139,6 +248,10 @@ final class RemoteTerminalController {
     }
 
     private func finish(token: Int, error: Error?) {
+        finish(token: token, message: error?.localizedDescription)
+    }
+
+    private func finish(token: Int, message: String?) {
         guard token == generation else { return }
         flush(token: token)
 
@@ -146,6 +259,9 @@ final class RemoteTerminalController {
         connectingToken = nil
         let session = self.session
         self.session = nil
+        let daemonLink = self.daemonLink
+        self.daemonLink = nil
+        self.daemonSession = nil
         isRunning = false
         readerTask = nil
         flushTask?.cancel()
@@ -155,8 +271,11 @@ final class RemoteTerminalController {
         if let session {
             Task { await session.close() }
         }
+        if let daemonLink {
+            Task { await daemonLink.close() }
+        }
         if !wasConnecting {
-            onEvent?(.exit(error?.localizedDescription))
+            onEvent?(.exit(message))
         }
     }
 }
