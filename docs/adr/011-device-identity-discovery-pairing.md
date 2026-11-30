@@ -1,6 +1,6 @@
 # ADR-011: Device identity, discovery and secure pairing
 
-- **Status:** Proposed — pairing and platform qualification gates required
+- **Status:** Accepted — pairing and platform qualification gates required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-11-03
 - **Updated:** 2026-11-03 — device trust separated from workspace ownership and user identity
 - **Updated:** 2026-11-03 — peer review: RFC 9383 SPAKE2+ pairing bound to the TLS 1.3 exporter

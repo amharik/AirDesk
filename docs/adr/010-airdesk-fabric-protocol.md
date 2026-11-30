@@ -1,6 +1,6 @@
 # ADR-010: AirDesk Fabric Protocol semantic scope and module boundaries
 
-- **Status:** Proposed — specification and conformance gates required
+- **Status:** Accepted — specification and conformance gates required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-11-03
 - **Updated:** 2026-11-03 — major amendment for orchestration, runtime and resource modules
 - **Updated:** 2026-11-03 — peer review round 3: channel 1R for reliable edges; AD-DEV naming; AD-CAP consumer timing

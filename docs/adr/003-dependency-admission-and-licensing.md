@@ -1,6 +1,6 @@
 # ADR-003: Third-party dependency admission and commercial licensing policy
 
-- **Status:** Proposed — qualification gates required
+- **Status:** Accepted — qualification gates required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-10-29
 - **Scope:** All third-party source, binaries, WASM, SDKs, runtime providers, native agents and services used by AirDesk or Wanix
 - **Supersedes:** None
