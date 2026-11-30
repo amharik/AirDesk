@@ -10,6 +10,11 @@ import { WebSocketControlTransport } from './websocket';
 
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/;
 const MAX_AUTO_RECONNECTS = 8;
+const MAX_PACING_SAMPLES = 16;
+const DEFAULT_SURFACE_STALL_MS = 5_000;
+const DEFAULT_SURFACE_POLL_MS = 1_000;
+const DEFAULT_RECONNECT_BASE_MS = 500;
+const DEFAULT_RECONNECT_MAX_MS = 5_000;
 
 export interface PresentationConfig {
   endpoint: string;
@@ -73,15 +78,38 @@ function requireElement<T extends HTMLElement>(document: Document, id: string): 
   return element as T;
 }
 
+export interface EndpointPageOptions {
+  now?: () => number;
+  stallAfterMs?: number;
+  surfacePollMs?: number;
+  reconnectBaseDelayMs?: number;
+  reconnectMaxDelayMs?: number;
+}
+
+export interface SurfaceLiveness {
+  readonly framesReceived: number;
+  readonly lastFrameAgeMs: number | null;
+  readonly stalled: boolean;
+}
+
+export interface SurfacePacing {
+  readonly skippedFrames: number;
+  readonly medianIntervalMs: number | null;
+  readonly lastIntervalMs: number | null;
+}
+
 export interface EndpointPageController {
   readonly client: BrowserEndpointClient;
   readonly config: PresentationConfig;
+  surfaceLiveness(): SurfaceLiveness;
+  surfacePacing(): SurfacePacing;
   dispose(): void;
 }
 
 export function startEndpointPage(
   window: Window,
-  transport?: ControlTransport
+  transport?: ControlTransport,
+  options: EndpointPageOptions = {}
 ): EndpointPageController {
   const config = readPresentationConfig(window.location);
   const document = window.document;
@@ -107,32 +135,75 @@ export function startEndpointPage(
   const endpoint = requireElement<HTMLElement>(document, 'endpoint-url');
   const indicator = requireElement<HTMLElement>(document, 'endpoint-indicator');
   const surface = requireElement<HTMLImageElement>(document, 'endpoint-surface');
+  const surfaceState = requireElement<HTMLElement>(document, 'endpoint-surface-state');
+
+  const now = options.now ?? (() => performance.now());
+  const stallAfterMs = Math.max(1, options.stallAfterMs ?? DEFAULT_SURFACE_STALL_MS);
+  const surfacePollMs = Math.max(1, options.surfacePollMs ?? DEFAULT_SURFACE_POLL_MS);
+  const reconnectBaseDelayMs = Math.max(1, options.reconnectBaseDelayMs ?? DEFAULT_RECONNECT_BASE_MS);
+  const reconnectMaxDelayMs = Math.max(
+    reconnectBaseDelayMs,
+    options.reconnectMaxDelayMs ?? DEFAULT_RECONNECT_MAX_MS
+  );
 
   let disposed = false;
   let reconnectTimer: number | null = null;
   let reconnectAttempts = 0;
   let surfaceRevision = -1;
+  let surfaceFrames = 0;
+  let lastFrameAtMs: number | null = null;
+  let surfaceSkipped = 0;
+  let frameIntervalsMs: number[] = [];
+  let surfacePollTimer: number | null = null;
+
+  const formatAge = (ageMs: number): string =>
+    `${(ageMs / 1_000).toFixed(ageMs < 10_000 ? 1 : 0)}s`;
+
+  const updateSurfaceState = (): void => {
+    const snapshot = client.snapshot();
+    if (snapshot.status !== 'connected') {
+      surfaceState.hidden = true;
+      surfaceState.removeAttribute('data-stale');
+      surfaceState.textContent = '';
+      return;
+    }
+    if (surfaceFrames === 0 || lastFrameAtMs === null) {
+      surfaceState.hidden = false;
+      surfaceState.removeAttribute('data-stale');
+      surfaceState.textContent = 'Waiting for the first surface frame.';
+      return;
+    }
+    const ageMs = Math.max(0, now() - lastFrameAtMs);
+    const stalled = ageMs >= stallAfterMs;
+    surfaceState.hidden = false;
+    if (stalled) {
+      surfaceState.setAttribute('data-stale', 'true');
+      surfaceState.textContent = `Stalled — last surface frame ${formatAge(ageMs)} ago.`;
+    } else {
+      surfaceState.removeAttribute('data-stale');
+      const skippedNote = surfaceSkipped > 0 ? ` ${surfaceSkipped} skipped.` : '';
+      surfaceState.textContent = `Live — ${surfaceFrames} ${
+        surfaceFrames === 1 ? 'frame' : 'frames'
+      }, last ${formatAge(ageMs)} ago.${skippedNote}`;
+    }
+  };
 
   const clearSurface = (): void => {
     surfaceRevision = -1;
+    surfaceFrames = 0;
+    lastFrameAtMs = null;
+    surfaceSkipped = 0;
+    frameIntervalsMs = [];
     surface.hidden = true;
     surface.removeAttribute('src');
+    updateSurfaceState();
   };
 
   const update = (): void => {
     const snapshot = client.snapshot();
     if (snapshot.status !== 'connected' && surfaceRevision >= 0) clearSurface();
     status.textContent = statusLabel(snapshot.status);
-    detail.textContent =
-      snapshot.status === 'connected'
-        ? surfaceRevision >= 0
-          ? 'Workspace surface live. This display is view-only.'
-          : 'Display registered. Waiting for workspace surface frames.'
-        : snapshot.status === 'registering'
-          ? 'Waiting for the loopback host to confirm this display session.'
-          : snapshot.status === 'connecting'
-            ? 'Dialing the loopback host.'
-            : 'The display session is not connected.';
+    detail.textContent = detailText(snapshot.status);
     error.textContent = snapshot.lastError
       ? `${snapshot.lastError.code}: ${snapshot.lastError.message}`
       : '';
@@ -146,10 +217,34 @@ export function startEndpointPage(
     indicator.dataset.status = snapshot.status;
   };
 
+  const detailText = (statusValue: BrowserEndpointStatus): string => {
+    if (statusValue === 'connected') {
+      return surfaceRevision >= 0
+        ? 'Workspace surface live. This display is view-only.'
+        : 'Display registered. Waiting for workspace surface frames.';
+    }
+    if (statusValue === 'registering') {
+      return 'Waiting for the loopback host to confirm this display session.';
+    }
+    if (statusValue === 'connecting') {
+      return reconnectAttempts > 0
+        ? `Reconnecting (attempt ${reconnectAttempts} of ${MAX_AUTO_RECONNECTS})…`
+        : 'Dialing the loopback host.';
+    }
+    if (reconnectAttempts >= MAX_AUTO_RECONNECTS) {
+      return `Auto-reconnect stopped after ${MAX_AUTO_RECONNECTS} attempts. Check that the AirDesk host is running, then use Reconnect.`;
+    }
+    if (reconnectAttempts > 0) {
+      return `The display session is not connected. Reconnecting (attempt ${reconnectAttempts} of ${MAX_AUTO_RECONNECTS})…`;
+    }
+    return 'The display session is not connected.';
+  };
+
   const scheduleReconnect = (): void => {
     if (disposed || reconnectTimer !== null || reconnectAttempts >= MAX_AUTO_RECONNECTS) return;
-    const delay = Math.min(5_000, 500 * 2 ** reconnectAttempts);
+    const delay = Math.min(reconnectMaxDelayMs, reconnectBaseDelayMs * 2 ** reconnectAttempts);
     reconnectAttempts += 1;
+    update();
     reconnectTimer = window.setTimeout(() => {
       reconnectTimer = null;
       if (disposed) return;
@@ -216,6 +311,7 @@ export function startEndpointPage(
     client.onStatus((next) => {
       if (next === 'connected') reconnectAttempts = 0;
       update();
+      updateSurfaceState();
       if (next === 'disconnected' || next === 'failed') scheduleReconnect();
     }),
     client.onError(() => update()),
@@ -229,12 +325,25 @@ export function startEndpointPage(
       ) {
         return;
       }
+      const frameAtMs = now();
+      if (lastFrameAtMs !== null) {
+        frameIntervalsMs.push(Math.max(0, frameAtMs - lastFrameAtMs));
+        if (frameIntervalsMs.length > MAX_PACING_SAMPLES) frameIntervalsMs.shift();
+      }
+      if (surfaceRevision >= 0) {
+        surfaceSkipped += Math.max(0, message.revision - surfaceRevision - 1);
+      }
       surfaceRevision = message.revision;
+      surfaceFrames += 1;
+      lastFrameAtMs = frameAtMs;
       surface.src = `data:${message.mimeType};base64,${message.data}`;
       surface.hidden = false;
       update();
+      updateSurfaceState();
     })
   ];
+
+  surfacePollTimer = window.setInterval(updateSurfaceState, surfacePollMs);
 
   const ResizeObserverConstructor = (
     window as unknown as {
@@ -261,6 +370,10 @@ export function startEndpointPage(
       window.clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
+    if (surfacePollTimer !== null) {
+      window.clearInterval(surfacePollTimer);
+      surfacePollTimer = null;
+    }
     for (const unsubscribe of subscriptions) unsubscribe();
     resizeObserver?.disconnect();
     window.removeEventListener('resize', updateViewport);
@@ -275,5 +388,35 @@ export function startEndpointPage(
     update();
   });
 
-  return { client, config, dispose };
+  return {
+    client,
+    config,
+    surfacePacing(): SurfacePacing {
+      if (frameIntervalsMs.length === 0) {
+        return { skippedFrames: surfaceSkipped, medianIntervalMs: null, lastIntervalMs: null };
+      }
+      const sorted = [...frameIntervalsMs].sort((a, b) => a - b);
+      const middle = Math.floor(sorted.length / 2);
+      const upper = sorted[middle] ?? sorted[sorted.length - 1] ?? 0;
+      const lower = sorted[middle - 1] ?? upper;
+      const median = sorted.length % 2 === 1 ? upper : (lower + upper) / 2;
+      return {
+        skippedFrames: surfaceSkipped,
+        medianIntervalMs: median,
+        lastIntervalMs: sorted[sorted.length - 1] ?? null
+      };
+    },
+    surfaceLiveness(): SurfaceLiveness {
+      return {
+        framesReceived: surfaceFrames,
+        lastFrameAgeMs:
+          surfaceFrames === 0 || lastFrameAtMs === null ? null : Math.max(0, now() - lastFrameAtMs),
+        stalled:
+          surfaceFrames > 0 &&
+          lastFrameAtMs !== null &&
+          now() - lastFrameAtMs >= stallAfterMs
+      };
+    },
+    dispose
+  };
 }
