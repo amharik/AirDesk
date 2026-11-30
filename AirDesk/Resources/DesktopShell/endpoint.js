@@ -610,6 +610,8 @@
   // src/endpoint/page.ts
   var ID_PATTERN2 = /^[A-Za-z0-9._:-]{1,256}$/;
   var MAX_AUTO_RECONNECTS = 8;
+  var DEFAULT_SURFACE_STALL_MS = 5e3;
+  var DEFAULT_SURFACE_POLL_MS = 1e3;
   function identifier(value, name) {
     if (!value || !ID_PATTERN2.test(value)) {
       throw new BrowserEndpointError("invalid-state", `invalid ${name}`);
@@ -656,7 +658,7 @@
     }
     return element;
   }
-  function startEndpointPage(window2, transport) {
+  function startEndpointPage(window2, transport, options = {}) {
     const config = readPresentationConfig(window2.location);
     const document = window2.document;
     const client = new BrowserEndpointClient({
@@ -680,14 +682,50 @@
     const endpoint = requireElement(document, "endpoint-url");
     const indicator = requireElement(document, "endpoint-indicator");
     const surface = requireElement(document, "endpoint-surface");
+    const surfaceState = requireElement(document, "endpoint-surface-state");
+    const now = options.now ?? (() => performance.now());
+    const stallAfterMs = Math.max(1, options.stallAfterMs ?? DEFAULT_SURFACE_STALL_MS);
+    const surfacePollMs = Math.max(1, options.surfacePollMs ?? DEFAULT_SURFACE_POLL_MS);
     let disposed = false;
     let reconnectTimer = null;
     let reconnectAttempts = 0;
     let surfaceRevision = -1;
+    let surfaceFrames = 0;
+    let lastFrameAtMs = null;
+    let surfacePollTimer = null;
+    const formatAge = (ageMs) => `${(ageMs / 1e3).toFixed(ageMs < 1e4 ? 1 : 0)}s`;
+    const updateSurfaceState = () => {
+      const snapshot = client.snapshot();
+      if (snapshot.status !== "connected") {
+        surfaceState.hidden = true;
+        surfaceState.removeAttribute("data-stale");
+        surfaceState.textContent = "";
+        return;
+      }
+      if (surfaceFrames === 0 || lastFrameAtMs === null) {
+        surfaceState.hidden = false;
+        surfaceState.removeAttribute("data-stale");
+        surfaceState.textContent = "Waiting for the first surface frame.";
+        return;
+      }
+      const ageMs = Math.max(0, now() - lastFrameAtMs);
+      const stalled = ageMs >= stallAfterMs;
+      surfaceState.hidden = false;
+      if (stalled) {
+        surfaceState.setAttribute("data-stale", "true");
+        surfaceState.textContent = `Stalled \u2014 last surface frame ${formatAge(ageMs)} ago.`;
+      } else {
+        surfaceState.removeAttribute("data-stale");
+        surfaceState.textContent = `Live \u2014 ${surfaceFrames} ${surfaceFrames === 1 ? "frame" : "frames"}, last ${formatAge(ageMs)} ago.`;
+      }
+    };
     const clearSurface = () => {
       surfaceRevision = -1;
+      surfaceFrames = 0;
+      lastFrameAtMs = null;
       surface.hidden = true;
       surface.removeAttribute("src");
+      updateSurfaceState();
     };
     const update = () => {
       const snapshot = client.snapshot();
@@ -758,6 +796,7 @@
       client.onStatus((next) => {
         if (next === "connected") reconnectAttempts = 0;
         update();
+        updateSurfaceState();
         if (next === "disconnected" || next === "failed") scheduleReconnect();
       }),
       client.onError(() => update()),
@@ -767,11 +806,15 @@
           return;
         }
         surfaceRevision = message.revision;
+        surfaceFrames += 1;
+        lastFrameAtMs = now();
         surface.src = `data:${message.mimeType};base64,${message.data}`;
         surface.hidden = false;
         update();
+        updateSurfaceState();
       })
     ];
+    surfacePollTimer = window2.setInterval(updateSurfaceState, surfacePollMs);
     const ResizeObserverConstructor = window2.ResizeObserver;
     const resizeObserver = typeof ResizeObserverConstructor === "function" ? new ResizeObserverConstructor(() => updateViewport()) : null;
     resizeObserver?.observe(document.documentElement);
@@ -789,6 +832,10 @@
         window2.clearTimeout(reconnectTimer);
         reconnectTimer = null;
       }
+      if (surfacePollTimer !== null) {
+        window2.clearInterval(surfacePollTimer);
+        surfacePollTimer = null;
+      }
       for (const unsubscribe of subscriptions) unsubscribe();
       resizeObserver?.disconnect();
       window2.removeEventListener("resize", updateViewport);
@@ -801,7 +848,18 @@
     void client.start().catch(() => {
       update();
     });
-    return { client, config, dispose };
+    return {
+      client,
+      config,
+      surfaceLiveness() {
+        return {
+          framesReceived: surfaceFrames,
+          lastFrameAgeMs: surfaceFrames === 0 || lastFrameAtMs === null ? null : Math.max(0, now() - lastFrameAtMs),
+          stalled: surfaceFrames > 0 && lastFrameAtMs !== null && now() - lastFrameAtMs >= stallAfterMs
+        };
+      },
+      dispose
+    };
   }
 
   // src/endpoint/entry.ts

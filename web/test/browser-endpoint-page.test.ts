@@ -149,6 +149,118 @@ describe('browser endpoint presentation page', () => {
     expect(dom.window.document.getElementById('endpoint-status')?.textContent).toBe('Connected');
   });
 
+  it('counts surface frames and reports staleness truthfully', async () => {
+    let clockMs = 1_000;
+    const dom = new JSDOM(PAGE_HTML, { url: PAGE_URL, pretendToBeVisual: true });
+    const transport = new FakeTransport();
+    const controller = startEndpointPage(dom.window as unknown as Window, transport, {
+      now: () => clockMs,
+      stallAfterMs: 5_000,
+      surfacePollMs: 10
+    });
+    openPages.push(controller);
+    await settle();
+
+    const document = dom.window.document;
+    const badge = document.getElementById('endpoint-surface-state') as HTMLElement;
+    expect(badge.hidden).toBe(true);
+
+    transport.latest().emitMessage({
+      type: 'display.registered',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1'
+    });
+    await settle();
+
+    transport.latest().emitMessage({
+      type: 'display.surface',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1',
+      generation: 0,
+      revision: 1,
+      width: 2,
+      height: 1,
+      mimeType: 'image/jpeg',
+      data: 'AQID'
+    });
+    await settle();
+
+    expect(controller.surfaceLiveness()).toMatchObject({ framesReceived: 1, stalled: false });
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).toContain('Live — 1 frame');
+    expect(badge.getAttribute('data-stale')).toBeNull();
+
+    clockMs += 2_000;
+    transport.latest().emitMessage({
+      type: 'display.surface',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1',
+      generation: 0,
+      revision: 2,
+      width: 2,
+      height: 1,
+      mimeType: 'image/jpeg',
+      data: 'AQID'
+    });
+    await settle();
+    expect(controller.surfaceLiveness()).toMatchObject({ framesReceived: 2, lastFrameAgeMs: 0 });
+    expect(badge.textContent).toContain('Live — 2 frames');
+
+    clockMs += 12_000;
+    await new Promise((resolveTimer) => setTimeout(resolveTimer, 40));
+    expect(controller.surfaceLiveness()).toMatchObject({ framesReceived: 2, stalled: true });
+    expect(badge.textContent).toContain('Stalled — last surface frame 12s ago.');
+    expect(badge.getAttribute('data-stale')).toBe('true');
+
+    transport.latest().emitClose();
+    await settle();
+    expect(badge.hidden).toBe(true);
+  });
+
+  it('hides the surface badge until a frame arrives after registration', async () => {
+    let clockMs = 2_000;
+    const dom = new JSDOM(PAGE_HTML, { url: PAGE_URL, pretendToBeVisual: true });
+    const transport = new FakeTransport();
+    const controller = startEndpointPage(dom.window as unknown as Window, transport, {
+      now: () => clockMs,
+      surfacePollMs: 10
+    });
+    openPages.push(controller);
+    await settle();
+
+    transport.latest().emitMessage({
+      type: 'display.registered',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1'
+    });
+    await settle();
+
+    const badge = dom.window.document.getElementById('endpoint-surface-state') as HTMLElement;
+    await new Promise((resolveTimer) => setTimeout(resolveTimer, 40));
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).toBe('Waiting for the first surface frame.');
+    expect(controller.surfaceLiveness()).toMatchObject({ framesReceived: 0, lastFrameAgeMs: null });
+
+    clockMs += 30_000;
+    await new Promise((resolveTimer) => setTimeout(resolveTimer, 40));
+    expect(badge.textContent).toBe('Waiting for the first surface frame.');
+    expect(badge.getAttribute('data-stale')).toBeNull();
+
+    transport.latest().emitMessage({
+      type: 'display.surface',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1',
+      generation: 0,
+      revision: 1,
+      width: 2,
+      height: 1,
+      mimeType: 'image/jpeg',
+      data: 'AQID'
+    });
+    await settle();
+    expect(badge.textContent).toContain('Live — 1 frame');
+  });
+
   it('registers, reports status and reconnects the same display session', async () => {
     const { dom, transport } = makePage();
     await settle();
