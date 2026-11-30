@@ -6,6 +6,8 @@ import {
   decodeADFPHeader,
   validateADFPHeader
 } from './adfp';
+import type { AdfpEnvelopeCoreBridge } from '../core/adfp-adapter';
+import { controlEnvelopeJson, decodedControlFromJson } from '../core/adfp-adapter';
 import { ControlMessage } from './generated/air-desk/protocol/control-message';
 import type { ControlType } from './generated/air-desk/protocol/control-type';
 import { Envelope } from './generated/air-desk/protocol/envelope';
@@ -82,9 +84,23 @@ function validate(payload: ControlPayload): void {
   if (payload.height !== undefined) finite(payload.height, 'height');
 }
 
-export function encodeControl(payload: ControlPayload, header?: ADFPHeader): Uint8Array {
+export function encodeControl(
+  payload: ControlPayload,
+  header?: ADFPHeader,
+  core: AdfpEnvelopeCoreBridge | null = null,
+  nowEpochMillis = BigInt(Date.now())
+): Uint8Array {
   validate(payload);
-  if (header) validateADFPHeader(header);
+  if (header) validateADFPHeader(header, nowEpochMillis);
+  if (core) {
+    try {
+      const bytes = core.encode(controlEnvelopeJson(payload, header), Number(nowEpochMillis));
+      assertADFPEnvelopeSize(bytes);
+      return bytes;
+    } catch {
+      // Fall back to the native encoder when the core rejects the envelope.
+    }
+  }
   const builder = new flatbuffers.Builder(256);
   const sessionId = builder.createString(payload.sessionId);
   const appearance = stringOffset(builder, payload.appearance);
@@ -120,8 +136,19 @@ export function encodeControl(payload: ControlPayload, header?: ADFPHeader): Uin
   return bytes;
 }
 
-export function decodeControl(bytes: Uint8Array, nowEpochMillis = BigInt(Date.now())): DecodedControl {
+export function decodeControl(
+  bytes: Uint8Array,
+  nowEpochMillis = BigInt(Date.now()),
+  core: AdfpEnvelopeCoreBridge | null = null
+): DecodedControl {
   assertADFPEnvelopeSize(bytes);
+  if (core) {
+    try {
+      return decodedControlFromJson(core.decode(bytes, Number(nowEpochMillis)));
+    } catch {
+      // Fall back to the native decoder when the core rejects the envelope.
+    }
+  }
   const buffer = new flatbuffers.ByteBuffer(bytes);
   if (!Envelope.bufferHasIdentifier(buffer)) throw new ControlProtocolError('missing envelope identifier');
   const envelope = Envelope.getRootAsEnvelope(buffer);
