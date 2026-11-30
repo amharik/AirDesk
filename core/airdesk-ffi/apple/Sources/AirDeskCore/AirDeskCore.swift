@@ -467,6 +467,22 @@ fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
+    typealias FfiType = UInt64
+    typealias SwiftType = UInt64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterFloat: FfiConverterPrimitive {
     typealias FfiType = Float
     typealias SwiftType = Float
@@ -1343,6 +1359,80 @@ public func FfiConverterTypeCoreSpake2PlusVerifierResponse_lower(_ value: CoreSp
 }
 
 
+public enum CoreAdfpError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    case Invalid(String
+    )
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension CoreAdfpError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCoreAdfpError: FfiConverterRustBuffer {
+    typealias SwiftType = CoreAdfpError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoreAdfpError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .Invalid(
+            try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CoreAdfpError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case let .Invalid(v1):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(v1, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCoreAdfpError_lift(_ buf: RustBuffer) throws -> CoreAdfpError {
+    return try FfiConverterTypeCoreAdfpError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCoreAdfpError_lower(_ value: CoreAdfpError) -> RustBuffer {
+    return FfiConverterTypeCoreAdfpError.lower(value)
+}
+
+
 public enum CoreMovementError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
     
@@ -1591,6 +1681,29 @@ public func coreAbiVersion() -> UInt32  {
 })
 }
 /**
+ * Decode FlatBuffers ADFP envelope bytes into the shared fixture JSON schema.
+ */
+public func coreAdfpDecode(data: Data, nowEpochMillis: UInt64)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCoreAdfpError_lift) {
+    uniffi_airdesk_ffi_fn_func_core_adfp_decode(
+        FfiConverterData.lower(data),
+        FfiConverterUInt64.lower(nowEpochMillis),$0
+    )
+})
+}
+/**
+ * Encode a platform ADFP envelope (the shared fixture JSON schema) into
+ * FlatBuffers bytes with the shared core codec.
+ */
+public func coreAdfpEncode(envelopeJson: String, nowEpochMillis: UInt64)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCoreAdfpError_lift) {
+    uniffi_airdesk_ffi_fn_func_core_adfp_encode(
+        FfiConverterString.lower(envelopeJson),
+        FfiConverterUInt64.lower(nowEpochMillis),$0
+    )
+})
+}
+/**
  * Check whether a caller-required ABI version is compatible with this core.
  */
 public func coreIsAbiCompatible(required: UInt32) -> Bool  {
@@ -1667,6 +1780,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.contractVersionMismatch
     }
     if (uniffi_airdesk_ffi_checksum_func_core_abi_version() != 63971) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_airdesk_ffi_checksum_func_core_adfp_decode() != 61939) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_airdesk_ffi_checksum_func_core_adfp_encode() != 1831) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_airdesk_ffi_checksum_func_core_is_abi_compatible() != 2951) {

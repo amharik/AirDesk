@@ -138,7 +138,7 @@ final class AppSettings: ObservableObject {
         fabricRelayURLs = defaults.string(forKey: Key.fabricRelayURLs) ?? ""
         browserEndpointEnabled = defaults.object(forKey: Key.browserEndpointEnabled) as? Bool ?? false
         coreMovementPath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.coreMovement) ?? "") ?? .native
-        coreEnvelopePath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.coreEnvelope) ?? "") ?? .native
+        coreEnvelopePath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.coreEnvelope) ?? "") ?? .core
         corePairingPath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.corePairing) ?? "") ?? .native
         coreSyncPath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.coreSync) ?? "") ?? .native
         if let raw = defaults.string(forKey: Key.displayMode), let mode = DisplayPresentationMode(rawValue: raw) {

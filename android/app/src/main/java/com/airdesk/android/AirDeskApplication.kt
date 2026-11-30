@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import com.airdesk.android.core.CoreFFISmoke
+import com.airdesk.android.core.CoreCutoverAvailability
+import com.airdesk.android.core.CoreCutoverStore
+import com.airdesk.android.core.CoreEnvelopeSupport
 import com.airdesk.android.fabric.IrohFabricPeer
 import com.airdesk.android.identity.DeviceIdentity
 import com.airdesk.android.identity.DeviceIdentityStore
@@ -31,7 +34,10 @@ class AppContainer(context: Context) {
     private val keyValueStore = SharedPreferencesKeyValueStore(prefs)
 
     val identityStore = DeviceIdentityStore(context)
-    val coreCutover = com.airdesk.android.core.CoreCutoverStore(keyValueStore)
+    val coreCutover = CoreCutoverStore(
+        keyValueStore,
+        CoreCutoverAvailability(envelope = CoreEnvelopeSupport.isAvailable),
+    )
     val identity: DeviceIdentity by lazy { identityStore.loadOrCreate() }
     val peerRegistry = PeerRegistry(keyValueStore)
     val nonceStore = NonceStore(keyValueStore)

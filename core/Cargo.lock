@@ -43,6 +43,7 @@ name = "airdesk-protocol"
 version = "0.1.0"
 dependencies = [
  "flatbuffers",
+ "serde",
  "serde_json",
 ]
 
@@ -62,6 +63,7 @@ dependencies = [
  "airdesk-core",
  "airdesk-protocol",
  "airdesk-sync",
+ "serde_json",
  "wasm-bindgen",
 ]
 
