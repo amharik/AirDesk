@@ -17,32 +17,37 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 describe('core cutover control plane', () => {
-  it('defaults the envelope to core and the other features to native', () => {
+  it('defaults gated features to core and movement to native', () => {
     const store = new CoreCutoverStore();
     for (const selection of store.snapshot()) {
-      if (selection.feature === 'envelope') {
-        expect(selection.requested).toBe('core');
-        expect(selection.active).toBe('native');
-        expect(selection.reason).toBe('binding-unavailable');
-        expect(selection.isFallback).toBe(true);
-      } else {
+      if (selection.feature === 'movement') {
         expect(selection.requested).toBe('native');
         expect(selection.active).toBe('native');
         expect(selection.reason).toBe('none');
         expect(selection.isFallback).toBe(false);
+      } else {
+        expect(selection.requested).toBe('core');
+        expect(selection.active).toBe('native');
+        expect(selection.reason).toBe('binding-unavailable');
+        expect(selection.isFallback).toBe(true);
       }
     }
   });
 
-  it('enables the core envelope when the binding probe passes', () => {
+  it('enables gated features when the binding probes pass', () => {
+    const available = { envelope: true, pairing: true, sync: true } as const;
     expect(
-      resolveCoreSelection('envelope', 'core', { ...DEFAULT_CORE_AVAILABILITY, envelope: true })
+      resolveCoreSelection('envelope', 'core', { ...DEFAULT_CORE_AVAILABILITY, ...available })
+    ).toMatchObject({ active: 'core', reason: 'none', isFallback: false });
+    expect(
+      resolveCoreSelection('pairing', 'core', { ...DEFAULT_CORE_AVAILABILITY, ...available })
     ).toMatchObject({ active: 'core', reason: 'none', isFallback: false });
 
     const store = new CoreCutoverStore({
-      availability: { ...DEFAULT_CORE_AVAILABILITY, envelope: true }
+      availability: { ...DEFAULT_CORE_AVAILABILITY, ...available }
     });
     expect(store.get('envelope')).toMatchObject({ requested: 'core', active: 'core', reason: 'none' });
+    expect(store.get('pairing')).toMatchObject({ requested: 'core', active: 'core', reason: 'none' });
   });
 
   it('honors query requests and reports gated fallbacks', () => {
@@ -54,7 +59,7 @@ describe('core cutover control plane', () => {
     expect(store.get('movement')).toMatchObject({ active: 'core', reason: 'none' });
     expect(store.get('pairing')).toMatchObject({
       active: 'native',
-      reason: 'independent-review-required',
+      reason: 'binding-unavailable',
       isFallback: true
     });
     expect(store.get('envelope')).toMatchObject({
@@ -93,7 +98,7 @@ describe('core cutover control plane', () => {
     });
     expect(reloaded.get('movement').active).toBe('core');
     expect(reloaded.get('pairing').active).toBe('native');
-    expect(reloaded.telemetry()).toContain('pairing=native requested=core reason=independent-review-required');
+    expect(reloaded.telemetry()).toContain('pairing=native requested=core reason=binding-unavailable');
   });
 
   it('treats invalid stored values as the feature default', () => {
@@ -102,7 +107,7 @@ describe('core cutover control plane', () => {
     );
     const store = new CoreCutoverStore({ storage });
     for (const feature of CORE_FEATURES) {
-      expect(store.get(feature).requested).toBe(feature === 'envelope' ? 'core' : 'native');
+      expect(store.get(feature).requested).toBe(feature === 'movement' ? 'native' : 'core');
     }
   });
 });

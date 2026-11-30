@@ -56,8 +56,13 @@ fixture is enforced in the Rust core suites rather than duplicated in Kotlin.
 5. **Native fallbacks are conformance-tested too.** Each platform keeps a
    native implementation that runs when the shared core binding is unavailable
    (cutover flags in `web/src/core/cutover.ts` and the platform equivalents).
-   A native implementation without a shared-fixture test is drift waiting to
-   happen; adding the fixture test is part of landing the implementation.
+   Availability is decided by probes that exercise the real binding
+   (`CoreMovementSupport`, `CoreEnvelopeSupport`, `CorePairingSupport`,
+   `CoreSyncSupport` and their platform equivalents); envelope, pairing and
+   Android workspace snapshot merge default to shared-core whenever their
+   probes pass. A native implementation without a shared-fixture test is
+   drift waiting to happen; adding the fixture test is part of landing the
+   implementation.
 6. **Sync conflict scenarios are corpus-driven.** Web-side conflict semantics
    have their own corpus in `web/test/fixtures/sync-conflicts/`; the shared
    `sync/merge-snapshots-v1.json` fixture pins the merge results that the Rust
