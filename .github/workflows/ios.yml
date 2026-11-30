@@ -27,6 +27,10 @@ on:
       - "scripts/ci-ios-uitests.sh"
       - ".github/workflows/ios.yml"
 
+concurrency:
+  group: ios-${{ github.workflow_ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: macos-15
