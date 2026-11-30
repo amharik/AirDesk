@@ -20,7 +20,8 @@ if [ ! -d node_modules ]; then
 fi
 
 TIMESTAMP=$(date -u +%Y-%m-%dT%H%M%SZ)
-RUN_ID="${TIMESTAMP}-unkernel-baseline"
+MODE_SUFFIX=${UNKERNEL_DISTRO:+-$UNKERNEL_DISTRO}
+RUN_ID="${TIMESTAMP}-unkernel${MODE_SUFFIX}-baseline"
 OUT_DIR="$REPO_ROOT/docs/research/runs/$RUN_ID"
 mkdir -p "$OUT_DIR"
 
@@ -28,6 +29,7 @@ AIRDESK_RUN_ID="$RUN_ID" \
 AIRDESK_COMMIT=$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD) \
 AIRDESK_DIRTY=$(git -C "$REPO_ROOT" diff --quiet 2>/dev/null && echo 0 || echo 1) \
 UNKERNEL_VERSION=$(node -p "require('./node_modules/unkernel/package.json').version") \
+UNKERNEL_DISTRO="${UNKERNEL_DISTRO:-}" \
 UNKERNEL_SAMPLES="$SAMPLES" \
 UNKERNEL_LOOP_ITERS="$LOOP_ITERS" \
 "$NODE_BIN" probe.mjs "$OUT_DIR/run.json"
