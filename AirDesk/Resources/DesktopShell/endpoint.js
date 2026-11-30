@@ -610,6 +610,7 @@
   // src/endpoint/page.ts
   var ID_PATTERN2 = /^[A-Za-z0-9._:-]{1,256}$/;
   var MAX_AUTO_RECONNECTS = 8;
+  var MAX_PACING_SAMPLES = 16;
   var DEFAULT_SURFACE_STALL_MS = 5e3;
   var DEFAULT_SURFACE_POLL_MS = 1e3;
   var DEFAULT_RECONNECT_BASE_MS = 500;
@@ -699,6 +700,8 @@
     let surfaceRevision = -1;
     let surfaceFrames = 0;
     let lastFrameAtMs = null;
+    let surfaceSkipped = 0;
+    let frameIntervalsMs = [];
     let surfacePollTimer = null;
     const formatAge = (ageMs) => `${(ageMs / 1e3).toFixed(ageMs < 1e4 ? 1 : 0)}s`;
     const updateSurfaceState = () => {
@@ -723,13 +726,16 @@
         surfaceState.textContent = `Stalled \u2014 last surface frame ${formatAge(ageMs)} ago.`;
       } else {
         surfaceState.removeAttribute("data-stale");
-        surfaceState.textContent = `Live \u2014 ${surfaceFrames} ${surfaceFrames === 1 ? "frame" : "frames"}, last ${formatAge(ageMs)} ago.`;
+        const skippedNote = surfaceSkipped > 0 ? ` ${surfaceSkipped} skipped.` : "";
+        surfaceState.textContent = `Live \u2014 ${surfaceFrames} ${surfaceFrames === 1 ? "frame" : "frames"}, last ${formatAge(ageMs)} ago.${skippedNote}`;
       }
     };
     const clearSurface = () => {
       surfaceRevision = -1;
       surfaceFrames = 0;
       lastFrameAtMs = null;
+      surfaceSkipped = 0;
+      frameIntervalsMs = [];
       surface.hidden = true;
       surface.removeAttribute("src");
       updateSurfaceState();
@@ -831,9 +837,17 @@
         if (typeof message.revision !== "number" || typeof message.mimeType !== "string" || typeof message.data !== "string" || message.revision <= surfaceRevision) {
           return;
         }
+        const frameAtMs = now();
+        if (lastFrameAtMs !== null) {
+          frameIntervalsMs.push(Math.max(0, frameAtMs - lastFrameAtMs));
+          if (frameIntervalsMs.length > MAX_PACING_SAMPLES) frameIntervalsMs.shift();
+        }
+        if (surfaceRevision >= 0) {
+          surfaceSkipped += Math.max(0, message.revision - surfaceRevision - 1);
+        }
         surfaceRevision = message.revision;
         surfaceFrames += 1;
-        lastFrameAtMs = now();
+        lastFrameAtMs = frameAtMs;
         surface.src = `data:${message.mimeType};base64,${message.data}`;
         surface.hidden = false;
         update();
@@ -877,6 +891,21 @@
     return {
       client,
       config,
+      surfacePacing() {
+        if (frameIntervalsMs.length === 0) {
+          return { skippedFrames: surfaceSkipped, medianIntervalMs: null, lastIntervalMs: null };
+        }
+        const sorted = [...frameIntervalsMs].sort((a, b) => a - b);
+        const middle = Math.floor(sorted.length / 2);
+        const upper = sorted[middle] ?? sorted[sorted.length - 1] ?? 0;
+        const lower = sorted[middle - 1] ?? upper;
+        const median = sorted.length % 2 === 1 ? upper : (lower + upper) / 2;
+        return {
+          skippedFrames: surfaceSkipped,
+          medianIntervalMs: median,
+          lastIntervalMs: sorted[sorted.length - 1] ?? null
+        };
+      },
       surfaceLiveness() {
         return {
           framesReceived: surfaceFrames,

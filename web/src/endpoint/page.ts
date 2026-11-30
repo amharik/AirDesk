@@ -10,6 +10,7 @@ import { WebSocketControlTransport } from './websocket';
 
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/;
 const MAX_AUTO_RECONNECTS = 8;
+const MAX_PACING_SAMPLES = 16;
 const DEFAULT_SURFACE_STALL_MS = 5_000;
 const DEFAULT_SURFACE_POLL_MS = 1_000;
 const DEFAULT_RECONNECT_BASE_MS = 500;
@@ -91,10 +92,17 @@ export interface SurfaceLiveness {
   readonly stalled: boolean;
 }
 
+export interface SurfacePacing {
+  readonly skippedFrames: number;
+  readonly medianIntervalMs: number | null;
+  readonly lastIntervalMs: number | null;
+}
+
 export interface EndpointPageController {
   readonly client: BrowserEndpointClient;
   readonly config: PresentationConfig;
   surfaceLiveness(): SurfaceLiveness;
+  surfacePacing(): SurfacePacing;
   dispose(): void;
 }
 
@@ -144,6 +152,8 @@ export function startEndpointPage(
   let surfaceRevision = -1;
   let surfaceFrames = 0;
   let lastFrameAtMs: number | null = null;
+  let surfaceSkipped = 0;
+  let frameIntervalsMs: number[] = [];
   let surfacePollTimer: number | null = null;
 
   const formatAge = (ageMs: number): string =>
@@ -171,7 +181,10 @@ export function startEndpointPage(
       surfaceState.textContent = `Stalled — last surface frame ${formatAge(ageMs)} ago.`;
     } else {
       surfaceState.removeAttribute('data-stale');
-      surfaceState.textContent = `Live — ${surfaceFrames} ${surfaceFrames === 1 ? 'frame' : 'frames'}, last ${formatAge(ageMs)} ago.`;
+      const skippedNote = surfaceSkipped > 0 ? ` ${surfaceSkipped} skipped.` : '';
+      surfaceState.textContent = `Live — ${surfaceFrames} ${
+        surfaceFrames === 1 ? 'frame' : 'frames'
+      }, last ${formatAge(ageMs)} ago.${skippedNote}`;
     }
   };
 
@@ -179,6 +192,8 @@ export function startEndpointPage(
     surfaceRevision = -1;
     surfaceFrames = 0;
     lastFrameAtMs = null;
+    surfaceSkipped = 0;
+    frameIntervalsMs = [];
     surface.hidden = true;
     surface.removeAttribute('src');
     updateSurfaceState();
@@ -310,9 +325,17 @@ export function startEndpointPage(
       ) {
         return;
       }
+      const frameAtMs = now();
+      if (lastFrameAtMs !== null) {
+        frameIntervalsMs.push(Math.max(0, frameAtMs - lastFrameAtMs));
+        if (frameIntervalsMs.length > MAX_PACING_SAMPLES) frameIntervalsMs.shift();
+      }
+      if (surfaceRevision >= 0) {
+        surfaceSkipped += Math.max(0, message.revision - surfaceRevision - 1);
+      }
       surfaceRevision = message.revision;
       surfaceFrames += 1;
-      lastFrameAtMs = now();
+      lastFrameAtMs = frameAtMs;
       surface.src = `data:${message.mimeType};base64,${message.data}`;
       surface.hidden = false;
       update();
@@ -368,6 +391,21 @@ export function startEndpointPage(
   return {
     client,
     config,
+    surfacePacing(): SurfacePacing {
+      if (frameIntervalsMs.length === 0) {
+        return { skippedFrames: surfaceSkipped, medianIntervalMs: null, lastIntervalMs: null };
+      }
+      const sorted = [...frameIntervalsMs].sort((a, b) => a - b);
+      const middle = Math.floor(sorted.length / 2);
+      const upper = sorted[middle] ?? sorted[sorted.length - 1] ?? 0;
+      const lower = sorted[middle - 1] ?? upper;
+      const median = sorted.length % 2 === 1 ? upper : (lower + upper) / 2;
+      return {
+        skippedFrames: surfaceSkipped,
+        medianIntervalMs: median,
+        lastIntervalMs: sorted[sorted.length - 1] ?? null
+      };
+    },
     surfaceLiveness(): SurfaceLiveness {
       return {
         framesReceived: surfaceFrames,

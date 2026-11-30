@@ -42,6 +42,6 @@
 
 ## 5. Verification status
 
-- Web full check: typecheck, lint, 329 tests across 50 files, committed-bundle freshness and license policy pass (8 endpoint-page tests include the four new liveliness/reconnect cases; 2 window-manager tests cover the title-bar zoom).
+- Web full check: typecheck, lint, 331 tests across 50 files, committed-bundle freshness and license policy pass (8 endpoint-page tests include the four new liveliness/reconnect cases; 2 window-manager tests cover the title-bar zoom; 2 more cover pacing/skip diagnostics).
 - iOS UI flows are exercised by the new `ios.yml` `uitests` job on iPhone and iPad simulators; real-SSH cases self-skip without credentials, as designed.
 - No physical-device, Cast, AirPlay or live-network claim is made by this document.

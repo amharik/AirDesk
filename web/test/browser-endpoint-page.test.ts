@@ -398,4 +398,136 @@ describe('browser endpoint presentation page', () => {
       generation: 1
     });
   });
+
+  it('reports skipped surface frames and pacing intervals truthfully', async () => {
+    let clockMs = 1_000;
+    const dom = new JSDOM(PAGE_HTML, { url: PAGE_URL, pretendToBeVisual: true });
+    const transport = new FakeTransport();
+    const controller = startEndpointPage(dom.window as unknown as Window, transport, {
+      now: () => clockMs,
+      stallAfterMs: 5_000,
+      surfacePollMs: 10
+    });
+    openPages.push(controller);
+    await settle();
+
+    transport.latest().emitMessage({
+      type: 'display.registered',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1'
+    });
+    await settle();
+
+    const emitFrame = (revision: number): void => {
+      transport.latest().emitMessage({
+        type: 'display.surface',
+        workspaceId: 'workspace-alpha',
+        displaySessionId: 'display-1',
+        generation: 0,
+        revision,
+        width: 2,
+        height: 1,
+        mimeType: 'image/jpeg',
+        data: 'AQID'
+      });
+    };
+
+    emitFrame(1);
+    await settle();
+    clockMs += 1_000;
+    emitFrame(2);
+    await settle();
+    clockMs += 1_500;
+    emitFrame(5);
+    await settle();
+
+    expect(controller.surfaceLiveness()).toMatchObject({ framesReceived: 3, stalled: false });
+    expect(controller.surfacePacing()).toEqual({
+      skippedFrames: 2,
+      medianIntervalMs: 1_250,
+      lastIntervalMs: 1_500
+    });
+    const badge = dom.window.document.getElementById('endpoint-surface-state') as HTMLElement;
+    expect(badge.textContent).toContain('Live — 3 frames');
+    expect(badge.textContent).toContain('2 skipped.');
+  });
+
+  it('resets pacing diagnostics when the display session reconnects', async () => {
+    let clockMs = 1_000;
+    const dom = new JSDOM(PAGE_HTML, { url: PAGE_URL, pretendToBeVisual: true });
+    const transport = new FakeTransport();
+    const controller = startEndpointPage(dom.window as unknown as Window, transport, {
+      now: () => clockMs,
+      surfacePollMs: 10
+    });
+    openPages.push(controller);
+    await settle();
+
+    transport.latest().emitMessage({
+      type: 'display.registered',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1'
+    });
+    await settle();
+
+    transport.latest().emitMessage({
+      type: 'display.surface',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1',
+      generation: 0,
+      revision: 1,
+      width: 2,
+      height: 1,
+      mimeType: 'image/jpeg',
+      data: 'AQID'
+    });
+    await settle();
+    clockMs += 900;
+    transport.latest().emitMessage({
+      type: 'display.surface',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1',
+      generation: 0,
+      revision: 4,
+      width: 2,
+      height: 1,
+      mimeType: 'image/jpeg',
+      data: 'AQID'
+    });
+    await settle();
+    expect(controller.surfacePacing()).toMatchObject({ skippedFrames: 2 });
+
+    transport.latest().emitClose();
+    await settle();
+    dom.window.document.getElementById('endpoint-reconnect')?.click();
+    await settle();
+
+    transport.latest().emitMessage({
+      type: 'display.registered',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1'
+    });
+    await settle();
+    transport.latest().emitMessage({
+      type: 'display.surface',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1',
+      generation: 1,
+      revision: 1,
+      width: 2,
+      height: 1,
+      mimeType: 'image/jpeg',
+      data: 'AQID'
+    });
+    await settle();
+
+    expect(controller.surfaceLiveness()).toMatchObject({ framesReceived: 1, stalled: false });
+    expect(controller.surfacePacing()).toEqual({
+      skippedFrames: 0,
+      medianIntervalMs: null,
+      lastIntervalMs: null
+    });
+    const badge = dom.window.document.getElementById('endpoint-surface-state') as HTMLElement;
+    expect(badge.textContent).not.toContain('skipped');
+  });
 });
