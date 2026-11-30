@@ -7,6 +7,7 @@ import {
   validateSessionToken
 } from './loopback';
 import { WebSocketControlTransport } from './websocket';
+import type { PairingSignalTransport } from '../identity/pairing-signaling';
 import {
   SurfaceVideoDecoder,
   isEncodedVideoFrameMessage
@@ -14,6 +15,7 @@ import {
 import {
   PairingRelayChannel,
   derivePairingURL,
+  pairingRelaySignalTransport,
   type PairingRelaySocket
 } from './pairing';
 
@@ -129,6 +131,7 @@ export interface EndpointPageController {
   surfacePacing(): SurfacePacing;
   videoFallback(): string | null;
   pairingRelay(): PairingRelayChannel | null;
+  pairingSignalTransport(): PairingSignalTransport | null;
   dispose(): void;
 }
 
@@ -504,6 +507,9 @@ export function startEndpointPage(
     },
     pairingRelay(): PairingRelayChannel | null {
       return pairingRelayChannel;
+    },
+    pairingSignalTransport(): PairingSignalTransport | null {
+      return pairingRelayChannel === null ? null : pairingRelaySignalTransport(pairingRelayChannel);
     },
     surfacePacing(): SurfacePacing {
       if (frameIntervalsMs.length === 0) {

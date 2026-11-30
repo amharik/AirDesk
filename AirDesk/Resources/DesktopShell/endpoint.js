@@ -843,6 +843,16 @@
       }
     }
   };
+  function pairingRelaySignalTransport(channel) {
+    return {
+      send(signal) {
+        channel.sendSignal(signal);
+      },
+      onSignal(handler) {
+        return channel.onSignal(handler);
+      }
+    };
+  }
   function derivePairingURL(endpointURL, token) {
     const url = new URL(endpointURL);
     url.pathname = "/pairing";
@@ -1216,6 +1226,9 @@
       },
       pairingRelay() {
         return pairingRelayChannel;
+      },
+      pairingSignalTransport() {
+        return pairingRelayChannel === null ? null : pairingRelaySignalTransport(pairingRelayChannel);
       },
       surfacePacing() {
         if (frameIntervalsMs.length === 0) {

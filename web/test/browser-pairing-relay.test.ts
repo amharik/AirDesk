@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it } from 'vitest';
-import { derivePairingURL, PairingRelayChannel } from '../src/endpoint/pairing';
+import { derivePairingURL, pairingRelaySignalTransport, PairingRelayChannel } from '../src/endpoint/pairing';
 import { readPresentationConfig, startEndpointPage } from '../src/endpoint/page';
 import type { PairingRelaySocket } from '../src/endpoint/pairing';
 import type {
@@ -222,5 +222,77 @@ describe('endpoint page pairing lane', () => {
     expect(() => readPresentationConfig(new URL(`${PAGE_URL}&pairing=0`))).toThrow(
       'invalid pairing flag'
     );
+  });
+});
+
+describe('pairing relay signal transport', () => {
+  it('carries adpair-wire text signals both ways over the relay channel', () => {
+    const sockets: FakeRelaySocket[] = [];
+    const channel = new PairingRelayChannel('ws://127.0.0.1:51999/pairing', {
+      socketFactory: () => {
+        const socket = new FakeRelaySocket();
+        sockets.push(socket);
+        return socket;
+      }
+    });
+    const transport = pairingRelaySignalTransport(channel);
+    const received: string[] = [];
+    const stop = transport.onSignal((signal) => received.push(signal));
+
+    sockets[0]?.emit('open', undefined);
+    transport.send('signal-offer');
+    expect(sockets[0]?.sent).toEqual(['signal-offer']);
+
+    sockets[0]?.emit('message', 'signal-share');
+    expect(received).toEqual(['signal-share']);
+
+    stop();
+    sockets[0]?.emit('message', 'signal-late');
+    expect(received).toEqual(['signal-share']);
+    channel.close();
+  });
+
+  it('rejects sends while the relay is not open', () => {
+    const channel = new PairingRelayChannel('ws://127.0.0.1:51999/pairing', {
+      socketFactory: () => new FakeRelaySocket()
+    });
+    const transport = pairingRelaySignalTransport(channel);
+    expect(() => transport.send('signal-early')).toThrow('pairing relay is not open');
+  });
+
+  it('exposes the transport from the controller only when the relay is enabled', async () => {
+    const sockets: FakeRelaySocket[] = [];
+    const dom = new JSDOM(PAGE_HTML, {
+      url: `${PAGE_URL}&pairing=1`,
+      pretendToBeVisual: true
+    });
+    const transport = new FakeTransport();
+    const controller = startEndpointPage(dom.window as unknown as Window, transport, {
+      pairingRelaySocketFactory: (url) => {
+        const socket = new FakeRelaySocket();
+        sockets.push(socket);
+        expect(url).toBe(`ws://127.0.0.1:51999/pairing?token=${encodeURIComponent(TOKEN)}`);
+        return socket;
+      }
+    });
+    openPages.push(controller);
+    await settle();
+
+    const signalTransport = controller.pairingSignalTransport();
+    expect(signalTransport).not.toBeNull();
+    sockets[0]?.emit('open', undefined);
+    expect(() => signalTransport?.send('signal-offer')).not.toThrow();
+
+    controller.dispose();
+  });
+
+  it('returns no transport without the pairing flag', async () => {
+    const dom = new JSDOM(PAGE_HTML, { url: PAGE_URL, pretendToBeVisual: true });
+    const transport = new FakeTransport();
+    const controller = startEndpointPage(dom.window as unknown as Window, transport);
+    openPages.push(controller);
+    await settle();
+
+    expect(controller.pairingSignalTransport()).toBeNull();
   });
 });

@@ -1,3 +1,5 @@
+import type { PairingSignalTransport } from '../identity/pairing-signaling';
+
 export interface PairingRelaySocket {
   binaryType?: string;
   readyState: number;
@@ -151,6 +153,19 @@ export class PairingRelayChannel {
       throw new Error('pairing relay is not open');
     }
   }
+}
+
+export function pairingRelaySignalTransport(
+  channel: PairingRelayChannel
+): PairingSignalTransport {
+  return {
+    send(signal: string): void {
+      channel.sendSignal(signal);
+    },
+    onSignal(handler: (signal: string) => void): () => void {
+      return channel.onSignal(handler);
+    }
+  };
 }
 
 export function derivePairingURL(endpointURL: string, token?: string): string {
