@@ -109,6 +109,119 @@
     }
   }
 
+  // src/endpoint/video.ts
+  var H264_MIME_TYPE = "video/h264";
+  function isEncodedVideoFrameMessage(message) {
+    if (typeof message !== "object" || message === null) return false;
+    const candidate = message;
+    return candidate.type === "display.video" && candidate.mimeType === H264_MIME_TYPE && typeof candidate.workspaceId === "string" && typeof candidate.displaySessionId === "string" && typeof candidate.revision === "number" && Number.isSafeInteger(candidate.revision) && candidate.revision >= 0 && typeof candidate.codec === "string" && candidate.codec.length > 0 && candidate.codec.length <= 64 && typeof candidate.data === "string" && candidate.data.length > 0 && candidate.data.length <= 11e6 && typeof candidate.keyFrame === "boolean" && typeof candidate.timestampMicros === "number" && Number.isSafeInteger(candidate.timestampMicros);
+  }
+  var CODEC_PATTERN = /^[a-zA-Z0-9.-]{1,64}$/;
+  function decodeBase64(value) {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    return bytes;
+  }
+  var SurfaceVideoDecoder = class {
+    constructor(options) {
+      this.decoder = null;
+      this.configured = false;
+      this.lastRevision = -1;
+      this.closed = false;
+      this.onFrame = options.onFrame;
+      this.onFallback = options.onFallback;
+      this.dependencies = options.dependencies ?? globalThis;
+    }
+    get webCodecsAvailable() {
+      return typeof this.dependencies.VideoDecoder === "function" && typeof this.dependencies.EncodedVideoChunk === "function";
+    }
+    fail(reason) {
+      if (this.closed) return;
+      this.closed = true;
+      this.closeDecoder();
+      this.onFallback(reason);
+    }
+    closeDecoder() {
+      const decoder = this.decoder;
+      this.decoder = null;
+      this.configured = false;
+      if (decoder && typeof decoder.close === "function") {
+        try {
+          decoder.close();
+        } catch {
+          return;
+        }
+      }
+    }
+    handle(message) {
+      if (this.closed) return;
+      if (!this.webCodecsAvailable) {
+        this.fail("webcodecs-unavailable");
+        return;
+      }
+      if (message.revision <= this.lastRevision) return;
+      this.lastRevision = message.revision;
+      if (message.description !== void 0 && !this.configured) {
+        this.configure(message);
+      }
+      if (!this.configured) {
+        this.fail("missing-description");
+        return;
+      }
+      this.decodeChunk(message);
+    }
+    configure(message) {
+      if (!CODEC_PATTERN.test(message.codec)) {
+        this.fail("invalid-codec");
+        return;
+      }
+      try {
+        const VideoDecoderConstructor = this.dependencies.VideoDecoder;
+        const decoder = new VideoDecoderConstructor({
+          output: (frame) => this.onFrame(frame),
+          error: () => this.fail("decoder-error")
+        });
+        const configureTarget = decoder;
+        configureTarget.configure({
+          codec: message.codec,
+          description: message.description !== void 0 ? decodeBase64(message.description) : void 0,
+          codedWidth: message.codedWidth,
+          codedHeight: message.codedHeight,
+          optimizeForLatency: true
+        });
+        this.decoder = decoder;
+        this.configured = true;
+      } catch {
+        this.fail("configure-failed");
+      }
+    }
+    decodeChunk(message) {
+      try {
+        const ChunkConstructor = this.dependencies.EncodedVideoChunk;
+        const chunk = new ChunkConstructor({
+          type: message.keyFrame ? "key" : "delta",
+          timestamp: message.timestampMicros,
+          data: decodeBase64(message.data)
+        });
+        const target = this.decoder;
+        if (!target) {
+          this.fail("missing-description");
+          return;
+        }
+        target.decode(chunk);
+      } catch {
+        this.fail("decode-failed");
+      }
+    }
+    dispose() {
+      this.closed = true;
+      this.closeDecoder();
+    }
+  };
+
   // src/endpoint/client.ts
   var ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/;
   var ENDPOINT_ERROR_CODES = /* @__PURE__ */ new Set([
@@ -342,6 +455,16 @@
           )
         );
         return;
+      }
+      if (message.type === "display.video") {
+        if (message.workspaceId !== this.state.workspaceId || message.displaySessionId !== this.state.displaySessionId) {
+          this.fail(new BrowserEndpointError("workspace-mismatch", "workspace mismatch"));
+          return;
+        }
+        if (!isEncodedVideoFrameMessage(message)) {
+          this.fail(new BrowserEndpointError("protocol-error", "invalid video frame"));
+          return;
+        }
       }
       if (!message.type.startsWith("display.")) {
         this.fail(new BrowserEndpointError("protocol-error", "unexpected control message"));
@@ -685,6 +808,7 @@
     const endpoint = requireElement(document, "endpoint-url");
     const indicator = requireElement(document, "endpoint-indicator");
     const surface = requireElement(document, "endpoint-surface");
+    const videoCanvas = requireElement(document, "endpoint-video");
     const surfaceState = requireElement(document, "endpoint-surface-state");
     const now = options.now ?? (() => performance.now());
     const stallAfterMs = Math.max(1, options.stallAfterMs ?? DEFAULT_SURFACE_STALL_MS);
@@ -703,6 +827,41 @@
     let surfaceSkipped = 0;
     let frameIntervalsMs = [];
     let surfacePollTimer = null;
+    let videoActive = false;
+    let videoFallbackReason = null;
+    let videoDecoder = null;
+    const drawVideoFrame = (raw) => {
+      const frame = raw;
+      if (!frame || typeof frame.displayWidth !== "number" || typeof frame.displayHeight !== "number" || typeof frame.close !== "function") {
+        return;
+      }
+      const context = videoCanvas.getContext("2d");
+      if (context) {
+        videoCanvas.width = frame.displayWidth;
+        videoCanvas.height = frame.displayHeight;
+        context.drawImage(frame, 0, 0);
+      }
+      frame.close();
+      if (!videoActive) {
+        videoActive = true;
+        surface.hidden = true;
+        videoCanvas.hidden = false;
+        update();
+      }
+    };
+    if (options.video === true) {
+      videoDecoder = new SurfaceVideoDecoder({
+        onFrame: drawVideoFrame,
+        onFallback: (reason) => {
+          videoFallbackReason = reason;
+          videoActive = false;
+          videoCanvas.hidden = true;
+          surface.hidden = false;
+          update();
+          updateSurfaceState();
+        }
+      });
+    }
     const formatAge = (ageMs) => `${(ageMs / 1e3).toFixed(ageMs < 1e4 ? 1 : 0)}s`;
     const updateSurfaceState = () => {
       const snapshot = client.snapshot();
@@ -712,10 +871,11 @@
         surfaceState.textContent = "";
         return;
       }
+      const fallbackNote = videoFallbackReason !== null ? ` Video fallback: ${videoFallbackReason}.` : "";
       if (surfaceFrames === 0 || lastFrameAtMs === null) {
         surfaceState.hidden = false;
         surfaceState.removeAttribute("data-stale");
-        surfaceState.textContent = "Waiting for the first surface frame.";
+        surfaceState.textContent = `Waiting for the first surface frame.${fallbackNote}`;
         return;
       }
       const ageMs = Math.max(0, now() - lastFrameAtMs);
@@ -723,11 +883,11 @@
       surfaceState.hidden = false;
       if (stalled) {
         surfaceState.setAttribute("data-stale", "true");
-        surfaceState.textContent = `Stalled \u2014 last surface frame ${formatAge(ageMs)} ago.`;
+        surfaceState.textContent = `Stalled \u2014 last surface frame ${formatAge(ageMs)} ago.${fallbackNote}`;
       } else {
         surfaceState.removeAttribute("data-stale");
         const skippedNote = surfaceSkipped > 0 ? ` ${surfaceSkipped} skipped.` : "";
-        surfaceState.textContent = `Live \u2014 ${surfaceFrames} ${surfaceFrames === 1 ? "frame" : "frames"}, last ${formatAge(ageMs)} ago.${skippedNote}`;
+        surfaceState.textContent = `Live \u2014 ${surfaceFrames} ${surfaceFrames === 1 ? "frame" : "frames"}, last ${formatAge(ageMs)} ago.${skippedNote}${fallbackNote}`;
       }
     };
     const clearSurface = () => {
@@ -736,6 +896,10 @@
       lastFrameAtMs = null;
       surfaceSkipped = 0;
       frameIntervalsMs = [];
+      videoActive = false;
+      videoCanvas.hidden = true;
+      const context = videoCanvas.getContext("2d");
+      if (context) context.clearRect(0, 0, videoCanvas.width, videoCanvas.height);
       surface.hidden = true;
       surface.removeAttribute("src");
       updateSurfaceState();
@@ -824,6 +988,28 @@
     const onPageHide = () => {
       dispose();
     };
+    const recordFrame = (revision) => {
+      const frameAtMs = now();
+      if (lastFrameAtMs !== null) {
+        frameIntervalsMs.push(Math.max(0, frameAtMs - lastFrameAtMs));
+        if (frameIntervalsMs.length > MAX_PACING_SAMPLES) frameIntervalsMs.shift();
+      }
+      if (surfaceRevision >= 0) {
+        surfaceSkipped += Math.max(0, revision - surfaceRevision - 1);
+      }
+      surfaceRevision = revision;
+      surfaceFrames += 1;
+      lastFrameAtMs = frameAtMs;
+    };
+    const handleVideoMessage = (message) => {
+      if (!videoDecoder || !isEncodedVideoFrameMessage(message)) return;
+      if (message.revision <= surfaceRevision) return;
+      recordFrame(message.revision);
+      if (videoFallbackReason === null) {
+        videoDecoder.handle(message);
+      }
+      updateSurfaceState();
+    };
     const subscriptions = [
       client.onStatus((next) => {
         if (next === "connected") reconnectAttempts = 0;
@@ -833,23 +1019,17 @@
       }),
       client.onError(() => update()),
       client.onDisplayMessage((message) => {
+        if (message.type === "display.video") {
+          handleVideoMessage(message);
+          return;
+        }
         if (message.type !== "display.surface") return;
         if (typeof message.revision !== "number" || typeof message.mimeType !== "string" || typeof message.data !== "string" || message.revision <= surfaceRevision) {
           return;
         }
-        const frameAtMs = now();
-        if (lastFrameAtMs !== null) {
-          frameIntervalsMs.push(Math.max(0, frameAtMs - lastFrameAtMs));
-          if (frameIntervalsMs.length > MAX_PACING_SAMPLES) frameIntervalsMs.shift();
-        }
-        if (surfaceRevision >= 0) {
-          surfaceSkipped += Math.max(0, message.revision - surfaceRevision - 1);
-        }
-        surfaceRevision = message.revision;
-        surfaceFrames += 1;
-        lastFrameAtMs = frameAtMs;
+        recordFrame(message.revision);
         surface.src = `data:${message.mimeType};base64,${message.data}`;
-        surface.hidden = false;
+        surface.hidden = videoActive;
         update();
         updateSurfaceState();
       })
@@ -868,6 +1048,7 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
+      videoDecoder?.dispose();
       if (reconnectTimer !== null) {
         window2.clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -891,6 +1072,9 @@
     return {
       client,
       config,
+      videoFallback() {
+        return videoFallbackReason;
+      },
       surfacePacing() {
         if (frameIntervalsMs.length === 0) {
           return { skippedFrames: surfaceSkipped, medianIntervalMs: null, lastIntervalMs: null };
