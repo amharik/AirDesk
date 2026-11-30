@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "kind": "workspace-sync-envelope",
+  "workspaceId": "ws-1",
+  "secretHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "derivedKeyBase64": "kDF+KQUBicXmJMupHrlnh7h6BKLEKrmNqI/Do6UB/PM=",
+  "pairingDerivedKeyBase64": "CKSAQxNdKw4f9gblaQ7lt+pFezUlD+qRVbRJuyaAFSQ=",
+  "plaintextUtf8": "{\"workspaceId\":\"ws-1\",\"hostEpoch\":7,\"workspaceSeq\":5,\"revision\":5,\"fields\":{\"owner\":\"alice\"},\"metadata\":[]}",
+  "aadUtf8": "sync-frame-v1",
+  "canonicalAadUtf8": "[1,\"ws-1\",\"ad-device:sender\",7,42,\"c3luYy1mcmFtZS12MQ==\"]",
+  "envelope": {
+    "version": 1,
+    "workspaceId": "ws-1",
+    "senderDeviceId": "ad-device:sender",
+    "hostEpoch": 7,
+    "syncSeq": 42,
+    "nonce": "AAECAwQFBgcICQoL",
+    "ciphertext": "REj4mfXNTjk0uCc4sTc4u2YNhpLBlYEGgHLD1op0gcHD/f+IO+NSxBa8GWsNIieJFpwpagv1ke+ami8qkt6HnoVlt7rNO2MuX/8cy2ih5h5RsHT+9c7n8lZ2Q2UaAUxiVuD7RZ0CQ87+HoLJauKrI5ryudeyNsgkFEms",
+    "aad": "c3luYy1mcmFtZS12MQ=="
+  }
+}
+
