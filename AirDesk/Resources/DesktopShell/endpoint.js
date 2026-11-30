@@ -730,6 +730,128 @@
     }
   };
 
+  // src/endpoint/pairing.ts
+  var OPEN = 1;
+  function bytesFrom(data) {
+    if (data instanceof ArrayBuffer) return new Uint8Array(data);
+    if (ArrayBuffer.isView(data)) {
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
+    return null;
+  }
+  var PairingRelayChannel = class {
+    constructor(url, dependencies = {}) {
+      this.currentState = "connecting";
+      this.signalsSent = 0;
+      this.signalsReceived = 0;
+      this.relayError = null;
+      this.signalHandlers = /* @__PURE__ */ new Set();
+      this.binaryHandlers = /* @__PURE__ */ new Set();
+      this.stateHandlers = /* @__PURE__ */ new Set();
+      this.teardown = [];
+      const factory = dependencies.socketFactory ?? ((socketUrl2) => new WebSocket(socketUrl2));
+      this.socket = factory(url);
+      this.socket.binaryType = "arraybuffer";
+      const messageListener = (event) => {
+        if (typeof event.data === "string") {
+          this.signalsReceived += 1;
+          for (const handler of [...this.signalHandlers]) handler(event.data);
+          return;
+        }
+        const bytes = bytesFrom(event.data);
+        if (!bytes) return;
+        for (const handler of [...this.binaryHandlers]) handler(bytes);
+      };
+      const closeListener = () => {
+        this.currentState = "closed";
+        for (const handler of [...this.stateHandlers]) handler(this.currentState);
+      };
+      const openListener = () => {
+        this.currentState = "open";
+        for (const handler of [...this.stateHandlers]) handler(this.currentState);
+      };
+      const errorListener = () => {
+        this.relayError = "relay-error";
+      };
+      this.socket.addEventListener("message", messageListener);
+      this.socket.addEventListener("close", closeListener);
+      this.socket.addEventListener("open", openListener);
+      this.socket.addEventListener("error", errorListener);
+      this.teardown.push(() => {
+        this.socket.removeEventListener("message", messageListener);
+        this.socket.removeEventListener("close", closeListener);
+        this.socket.removeEventListener("open", openListener);
+        this.socket.removeEventListener("error", errorListener);
+      });
+      if (this.socket.readyState === OPEN) openListener();
+    }
+    get state() {
+      return this.currentState;
+    }
+    get lastError() {
+      return this.relayError;
+    }
+    status() {
+      return {
+        state: this.currentState,
+        signalsSent: this.signalsSent,
+        signalsReceived: this.signalsReceived,
+        lastError: this.relayError
+      };
+    }
+    onSignal(handler) {
+      this.signalHandlers.add(handler);
+      return () => {
+        this.signalHandlers.delete(handler);
+      };
+    }
+    onBinary(handler) {
+      this.binaryHandlers.add(handler);
+      return () => {
+        this.binaryHandlers.delete(handler);
+      };
+    }
+    onStateChange(handler) {
+      this.stateHandlers.add(handler);
+      return () => {
+        this.stateHandlers.delete(handler);
+      };
+    }
+    sendSignal(signal) {
+      this.assertOpen();
+      this.socket.send(signal);
+      this.signalsSent += 1;
+    }
+    sendBinary(data) {
+      this.assertOpen();
+      this.socket.send(data);
+    }
+    close() {
+      for (const dispose of this.teardown) dispose();
+      this.teardown.length = 0;
+      this.signalHandlers.clear();
+      this.binaryHandlers.clear();
+      this.stateHandlers.clear();
+      if (this.currentState !== "closed") {
+        this.currentState = "closed";
+        this.socket.close(1e3, "pairing-relay-close");
+      }
+    }
+    assertOpen() {
+      if (this.currentState !== "open" || this.socket.readyState !== OPEN) {
+        throw new Error("pairing relay is not open");
+      }
+    }
+  };
+  function derivePairingURL(endpointURL, token) {
+    const url = new URL(endpointURL);
+    url.pathname = "/pairing";
+    if (token !== void 0) {
+      url.searchParams.set("token", token);
+    }
+    return url.toString();
+  }
+
   // src/endpoint/page.ts
   var ID_PATTERN2 = /^[A-Za-z0-9._:-]{1,256}$/;
   var MAX_AUTO_RECONNECTS = 8;
@@ -755,6 +877,10 @@
     if (videoParam !== null && videoParam !== "" && videoParam !== "1") {
       throw new BrowserEndpointError("invalid-state", "invalid video flag");
     }
+    const pairingParam = params.get("pairing");
+    if (pairingParam !== null && pairingParam !== "" && pairingParam !== "1") {
+      throw new BrowserEndpointError("invalid-state", "invalid pairing flag");
+    }
     return {
       endpoint: endpoint.url,
       endpointPath: endpointURL.pathname || "/endpoint",
@@ -763,7 +889,8 @@
       workspaceId: identifier(params.get("workspace"), "workspace id"),
       displaySessionId: identifier(params.get("display"), "display session id"),
       pageOrigin: page.origin,
-      video: videoParam === "1"
+      video: videoParam === "1",
+      pairing: pairingParam === "1"
     };
   }
   function statusLabel(status) {
@@ -835,6 +962,7 @@
     let videoActive = false;
     let videoFallbackReason = null;
     let videoDecoder = null;
+    let pairingRelayChannel = null;
     const drawVideoFrame = (raw) => {
       const frame = raw;
       if (!frame || typeof frame.displayWidth !== "number" || typeof frame.displayHeight !== "number" || typeof frame.close !== "function") {
@@ -865,6 +993,11 @@
           update();
           updateSurfaceState();
         }
+      });
+    }
+    if (options.pairingRelay ?? config.pairing) {
+      pairingRelayChannel = new PairingRelayChannel(derivePairingURL(config.endpoint, config.token), {
+        socketFactory: options.pairingRelaySocketFactory
       });
     }
     const formatAge = (ageMs) => `${(ageMs / 1e3).toFixed(ageMs < 1e4 ? 1 : 0)}s`;
@@ -1053,6 +1186,7 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
+      pairingRelayChannel?.close();
       videoDecoder?.dispose();
       if (reconnectTimer !== null) {
         window2.clearTimeout(reconnectTimer);
@@ -1079,6 +1213,9 @@
       config,
       videoFallback() {
         return videoFallbackReason;
+      },
+      pairingRelay() {
+        return pairingRelayChannel;
       },
       surfacePacing() {
         if (frameIntervalsMs.length === 0) {

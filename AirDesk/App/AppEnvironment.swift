@@ -119,6 +119,7 @@ final class AppEnvironment: ObservableObject {
         if UserDefaults.standard.bool(forKey: "browser.video.enabled") {
             let videoEncoder = VideoToolboxSurfaceEncoder()
             var videoFrameCount: Int64 = 0
+            var videoEpoch = ContinuousClock.now
             browserEndpoint.surfaceVideoProvider = { [weak self] in
                 guard let self,
                       let image = await self.session.desktopSurface.captureBrowserImage(),
@@ -127,10 +128,13 @@ final class AppEnvironment: ObservableObject {
                     return []
                 }
                 videoFrameCount += 1
+                let elapsed = videoEpoch.duration(to: ContinuousClock.now)
+                let timestampMicros = elapsed.components.seconds * 1_000_000
+                    + elapsed.components.attoseconds / 1_000_000_000
                 videoEncoder.encode(
                     pixelBuffer: pixelBuffer,
-                    timestampMicros: videoFrameCount * 1_000_000,
-                    keyFrame: videoFrameCount % 10 == 1
+                    timestampMicros: timestampMicros,
+                    keyFrame: videoFrameCount % 90 == 1
                 )
                 return videoEncoder.drain()
             }

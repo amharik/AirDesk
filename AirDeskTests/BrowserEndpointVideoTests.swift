@@ -195,6 +195,58 @@ final class BrowserEndpointVideoTests: XCTestCase {
         XCTAssertLessThan(jpegCount, videoCount)
     }
 
+    func testVideoCadenceIsIndependentOfJpegTick() async throws {
+        let service = BrowserEndpointService(tickInterval: .milliseconds(50))
+        defer { service.stop() }
+        service.videoTickInterval = .milliseconds(5)
+        service.videoFallbackInterval = 1
+
+        var videoCount = 0
+        var jpegCount = 0
+        service.surfaceVideoProvider = {
+            videoCount += 1
+            return []
+        }
+        service.surfaceImageProvider = {
+            BrowserEndpointSurfaceImage(jpegData: Data([0xFF, 0xD8]), width: 2, height: 1)
+        }
+
+        try service.start(allowedOrigin: origin)
+        let endpointURL = try XCTUnwrap(service.endpointURL)
+        let port = try XCTUnwrap(endpointURL.port)
+        let endpointToken = try XCTUnwrap(
+            URLComponents(url: endpointURL, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "token" })?.value
+        )
+
+        let client = try await BrowserEndpointTestClient.connect(
+            port: port,
+            target: "/endpoint?token=\(endpointToken)",
+            origin: origin
+        )
+        defer { client.close() }
+
+        client.sendText(try registrationMessage())
+        _ = try json(from: try await client.nextText())
+
+        let deadline = Date().addingTimeInterval(0.6)
+        while Date() < deadline, jpegCount < 3 {
+            guard let text = try? await client.nextText(timeout: 1) else { continue }
+            let message = try json(from: text)
+            switch message["type"] as? String {
+            case "display.surface":
+                jpegCount += 1
+            case "display.video":
+                XCTFail("Empty provider output must not produce video frames.")
+            default:
+                break
+            }
+        }
+
+        try await waitUntil(timeout: 1) { videoCount >= 60 }
+        XCTAssertGreaterThan(videoCount, jpegCount * 2)
+    }
+
     func testVideoToolboxEncoderProducesAVCCKeyFrame() async throws {
         let encoder = VideoToolboxSurfaceEncoder()
         defer { encoder.invalidate() }

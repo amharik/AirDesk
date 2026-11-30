@@ -11,6 +11,11 @@ import {
   SurfaceVideoDecoder,
   isEncodedVideoFrameMessage
 } from './video';
+import {
+  PairingRelayChannel,
+  derivePairingURL,
+  type PairingRelaySocket
+} from './pairing';
 
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/;
 const MAX_AUTO_RECONNECTS = 8;
@@ -29,6 +34,7 @@ export interface PresentationConfig {
   displaySessionId: string;
   pageOrigin: string;
   video: boolean;
+  pairing: boolean;
 }
 
 function identifier(value: string | null, name: string): string {
@@ -51,6 +57,10 @@ export function readPresentationConfig(
   if (videoParam !== null && videoParam !== '' && videoParam !== '1') {
     throw new BrowserEndpointError('invalid-state', 'invalid video flag');
   }
+  const pairingParam = params.get('pairing');
+  if (pairingParam !== null && pairingParam !== '' && pairingParam !== '1') {
+    throw new BrowserEndpointError('invalid-state', 'invalid pairing flag');
+  }
   return {
     endpoint: endpoint.url,
     endpointPath: endpointURL.pathname || '/endpoint',
@@ -59,7 +69,8 @@ export function readPresentationConfig(
     workspaceId: identifier(params.get('workspace'), 'workspace id'),
     displaySessionId: identifier(params.get('display'), 'display session id'),
     pageOrigin: page.origin,
-    video: videoParam === '1'
+    video: videoParam === '1',
+    pairing: pairingParam === '1'
   };
 }
 
@@ -95,6 +106,8 @@ export interface EndpointPageOptions {
   reconnectBaseDelayMs?: number;
   reconnectMaxDelayMs?: number;
   video?: boolean;
+  pairingRelay?: boolean;
+  pairingRelaySocketFactory?: (url: string) => PairingRelaySocket;
 }
 
 export interface SurfaceLiveness {
@@ -115,6 +128,7 @@ export interface EndpointPageController {
   surfaceLiveness(): SurfaceLiveness;
   surfacePacing(): SurfacePacing;
   videoFallback(): string | null;
+  pairingRelay(): PairingRelayChannel | null;
   dispose(): void;
 }
 
@@ -171,6 +185,7 @@ export function startEndpointPage(
   let videoActive = false;
   let videoFallbackReason: string | null = null;
   let videoDecoder: SurfaceVideoDecoder | null = null;
+  let pairingRelayChannel: PairingRelayChannel | null = null;
 
   interface VideoFrameLike {
     displayWidth: number;
@@ -214,6 +229,12 @@ export function startEndpointPage(
         update();
         updateSurfaceState();
       }
+    });
+  }
+
+  if (options.pairingRelay ?? config.pairing) {
+    pairingRelayChannel = new PairingRelayChannel(derivePairingURL(config.endpoint, config.token), {
+      socketFactory: options.pairingRelaySocketFactory
     });
   }
 
@@ -451,6 +472,7 @@ export function startEndpointPage(
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    pairingRelayChannel?.close();
     videoDecoder?.dispose();
     if (reconnectTimer !== null) {
       window.clearTimeout(reconnectTimer);
@@ -479,6 +501,9 @@ export function startEndpointPage(
     config,
     videoFallback(): string | null {
       return videoFallbackReason;
+    },
+    pairingRelay(): PairingRelayChannel | null {
+      return pairingRelayChannel;
     },
     surfacePacing(): SurfacePacing {
       if (frameIntervalsMs.length === 0) {
