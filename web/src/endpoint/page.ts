@@ -28,6 +28,7 @@ export interface PresentationConfig {
   workspaceId: string;
   displaySessionId: string;
   pageOrigin: string;
+  video: boolean;
 }
 
 function identifier(value: string | null, name: string): string {
@@ -46,6 +47,10 @@ export function readPresentationConfig(
   const token = params.get('token') ?? '';
   validateSessionToken(token);
   const page = parseLoopbackOrigin(location.origin);
+  const videoParam = params.get('video');
+  if (videoParam !== null && videoParam !== '' && videoParam !== '1') {
+    throw new BrowserEndpointError('invalid-state', 'invalid video flag');
+  }
   return {
     endpoint: endpoint.url,
     endpointPath: endpointURL.pathname || '/endpoint',
@@ -53,7 +58,8 @@ export function readPresentationConfig(
     token,
     workspaceId: identifier(params.get('workspace'), 'workspace id'),
     displaySessionId: identifier(params.get('display'), 'display session id'),
-    pageOrigin: page.origin
+    pageOrigin: page.origin,
+    video: videoParam === '1'
   };
 }
 
@@ -197,7 +203,7 @@ export function startEndpointPage(
     }
   };
 
-  if (options.video === true) {
+  if (options.video ?? config.video) {
     videoDecoder = new SurfaceVideoDecoder({
       onFrame: drawVideoFrame,
       onFallback: (reason) => {

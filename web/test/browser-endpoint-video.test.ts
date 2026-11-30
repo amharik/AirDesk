@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it } from 'vitest';
-import { startEndpointPage } from '../src/endpoint/page';
+import { readPresentationConfig, startEndpointPage } from '../src/endpoint/page';
 import {
   H264_MIME_TYPE,
   SurfaceVideoDecoder,
@@ -248,7 +248,46 @@ describe('SurfaceVideoDecoder', () => {
   });
 });
 
-describe('endpoint page video lane', () => {
+describe('endpoint page video flag', () => {
+  it('enables the video lane only through ?video=1', () => {
+    const base =
+      `http://127.0.0.1:51234/endpoint.html?endpoint=${encodeURIComponent('ws://127.0.0.1:51999/endpoint')}` +
+      `&token=${encodeURIComponent(TOKEN)}&workspace=workspace-alpha&display=display-1`;
+    expect(readPresentationConfig(new URL(base)).video).toBe(false);
+    expect(readPresentationConfig(new URL(`${base}&video=1`)).video).toBe(true);
+    expect(() => readPresentationConfig(new URL(`${base}&video=0`))).toThrow('invalid video flag');
+  });
+
+  it('lets the options flag override the URL flag', async () => {
+    FakeVideoDecoder.instances = [];
+    const base =
+      `http://127.0.0.1:51234/endpoint.html?endpoint=${encodeURIComponent('ws://127.0.0.1:51999/endpoint')}` +
+      `&token=${encodeURIComponent(TOKEN)}&workspace=workspace-alpha&display=display-1&video=1`;
+    const dom = new JSDOM(PAGE_HTML, {
+      url: `${base}&video=1`,
+      pretendToBeVisual: true
+    });
+    stubCanvasContext(dom);
+    const transport = new FakeTransport();
+    const controller = startEndpointPage(dom.window as unknown as Window, transport, {
+      video: false
+    });
+    openPages.push(controller);
+    await settle();
+
+    transport.latest().emitMessage({
+      type: 'display.registered',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1'
+    });
+    await settle();
+    transport.latest().emitMessage(videoMessage({ description: 'AAAA', revision: 1 }));
+    await settle();
+
+    expect(FakeVideoDecoder.instances).toHaveLength(0);
+    expect(controller.videoFallback()).toBeNull();
+  });
+
   it('renders video frames on the canvas and falls back to the image on decoder error', async () => {
     FakeVideoDecoder.instances = [];
     const globalScope = globalThis as Record<string, unknown>;
