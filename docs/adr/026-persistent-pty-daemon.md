@@ -1,6 +1,6 @@
 # ADR-026: Persistent PTY daemon boundary
 
-- **Status:** Proposed — implementation in progress
+- **Status:** Accepted — implementation in progress (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-11-11
 - **Deciders:** Engineering lead, security owner, platform owners
 - **Scope:** `airdeskd`, persistent PTY ownership, ADFP terminal attachment, leases, replay and client lifecycle

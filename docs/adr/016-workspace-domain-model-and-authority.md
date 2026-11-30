@@ -1,6 +1,6 @@
 # ADR-016: Workspace domain model and authority
 
-- **Status:** Proposed — domain schema and recovery gates required
+- **Status:** Accepted — domain schema and recovery gates required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-11-03
 - **Updated:** 2026-11-03 — peer review: single-writer workspace sequencer and geometry LWW reconciliation
 - **Updated:** 2026-11-03 — peer review round 3: v1 geometry authority is host receive order; LWW deferred to Release 4
