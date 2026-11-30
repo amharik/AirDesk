@@ -1,6 +1,6 @@
 # ADR-028: Operation-based workspace sync
 
-- **Status:** Accepted — core operation log and snapshot facade implemented; iOS/web cutover landed; Android has no workspace sync runtime
+- **Status:** Accepted — core operation log and snapshot facade implemented; iOS/web cutover landed; Android merges snapshots through the shared-core `coreSyncMergeSnapshots` binding via `WorkspaceSyncRuntime` with availability-gated cutover; Android sync transport integration remains pending
 - **Date:** 2026-11-13
 - **Deciders:** Workspace and shared-core engineering
 - **Related:** ADR-009, ADR-016, ADR-020, ADR-024, P3-03, P4-11

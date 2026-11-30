@@ -2,6 +2,7 @@ package com.airdesk.android.core
 
 import com.airdesk.android.pairing.KeyValueStore
 import com.airdesk.core.coreAdfpEncode
+import com.airdesk.core.coreSyncMergeSnapshots
 
 enum class CoreFeature(val storageKey: String, val label: String) {
     MOVEMENT("airdesk.core.movement", "Pointer movement"),
@@ -51,6 +52,19 @@ object CoreEnvelopeSupport {
             """"payloadType":"ControlMessage","payload":{"version":1,"type":0,"sessionId":"probe","generation":0,"seq":0,"timestamp":"0","width":0,"height":0}}"""
 }
 
+object CoreSyncSupport {
+    val isAvailable: Boolean by lazy {
+        runCatching {
+            coreSyncMergeSnapshots(PROBE_LOCAL_SNAPSHOT, PROBE_REMOTE_SNAPSHOT)
+        }.isSuccess
+    }
+
+    private const val PROBE_LOCAL_SNAPSHOT =
+        """{"workspaceId":"probe","hostEpoch":1,"workspaceSeq":1,"revision":1,"fields":{"probe.field":{"value":1,"revision":1,"deviceId":"probe"}},"metadata":[{"path":"probe.field","merge":"lww","sinceSchemaVersion":1}]}"""
+    private const val PROBE_REMOTE_SNAPSHOT =
+        """{"workspaceId":"probe","hostEpoch":1,"workspaceSeq":2,"revision":2,"fields":{"probe.field":{"value":2,"revision":1,"deviceId":"remote"}},"metadata":[{"path":"probe.field","merge":"lww","sinceSchemaVersion":1}]}"""
+}
+
 object CoreCutoverPolicy {
     fun resolve(
         feature: CoreFeature,
@@ -65,7 +79,7 @@ object CoreCutoverPolicy {
                 if (availability.movement) null else CoreFallbackReason.BINDING_UNAVAILABLE
             CoreFeature.ENVELOPE -> if (availability.envelope) null else CoreFallbackReason.BINDING_UNAVAILABLE
             CoreFeature.PAIRING -> CoreFallbackReason.INDEPENDENT_REVIEW_REQUIRED
-            CoreFeature.SYNC -> CoreFallbackReason.FIXTURE_MIGRATION_PENDING
+            CoreFeature.SYNC -> if (availability.sync) null else CoreFallbackReason.BINDING_UNAVAILABLE
         }
         return CoreFeatureSelection(
             feature = feature,
@@ -83,7 +97,11 @@ class CoreCutoverStore(
     private val requested = CoreFeature.entries.associateWith { feature ->
         store.getString(feature.storageKey)
             ?.let { value -> CoreFeaturePath.entries.firstOrNull { it.storageValue == value } }
-            ?: if (feature == CoreFeature.ENVELOPE) CoreFeaturePath.CORE else CoreFeaturePath.NATIVE
+            ?: if (feature == CoreFeature.ENVELOPE || feature == CoreFeature.SYNC) {
+                CoreFeaturePath.CORE
+            } else {
+                CoreFeaturePath.NATIVE
+            }
     }.toMutableMap()
 
     fun get(feature: CoreFeature): CoreFeatureSelection =

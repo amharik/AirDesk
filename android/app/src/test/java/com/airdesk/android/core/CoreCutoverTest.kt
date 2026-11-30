@@ -26,13 +26,13 @@ class CoreCutoverTest {
     }
 
     @Test
-    fun defaultsToCoreEnvelopeWhenProbePasses() {
+    fun defaultsToCoreForGatedFeaturesWhenProbesPass() {
         val store = CoreCutoverStore(
             MemoryStore(),
-            CoreCutoverAvailability(envelope = true),
+            CoreCutoverAvailability(envelope = true, sync = true),
         )
         store.snapshot().forEach { selection ->
-            if (selection.feature == CoreFeature.ENVELOPE) {
+            if (selection.feature == CoreFeature.ENVELOPE || selection.feature == CoreFeature.SYNC) {
                 assertEquals(CoreFeaturePath.CORE, selection.requested)
                 assertEquals(CoreFeaturePath.CORE, selection.active)
                 assertEquals(CoreFallbackReason.NONE, selection.reason)
@@ -46,13 +46,15 @@ class CoreCutoverTest {
     }
 
     @Test
-    fun fallsCoreEnvelopeBackWhenProbeFails() {
+    fun fallsGatedFeaturesBackWhenProbesFail() {
         val store = CoreCutoverStore(MemoryStore())
-        val selection = store.get(CoreFeature.ENVELOPE)
-        assertEquals(CoreFeaturePath.CORE, selection.requested)
-        assertEquals(CoreFeaturePath.NATIVE, selection.active)
-        assertEquals(CoreFallbackReason.BINDING_UNAVAILABLE, selection.reason)
-        assertTrue(selection.isFallback)
+        for (feature in listOf(CoreFeature.ENVELOPE, CoreFeature.SYNC)) {
+            val selection = store.get(feature)
+            assertEquals(CoreFeaturePath.CORE, selection.requested)
+            assertEquals(CoreFeaturePath.NATIVE, selection.active)
+            assertEquals(CoreFallbackReason.BINDING_UNAVAILABLE, selection.reason)
+            assertTrue(selection.isFallback)
+        }
     }
 
     @Test
@@ -71,7 +73,7 @@ class CoreCutoverTest {
             store.set(CoreFeature.ENVELOPE, CoreFeaturePath.CORE).reason,
         )
         assertEquals(
-            CoreFallbackReason.FIXTURE_MIGRATION_PENDING,
+            CoreFallbackReason.BINDING_UNAVAILABLE,
             store.set(CoreFeature.SYNC, CoreFeaturePath.CORE).reason,
         )
         assertTrue(store.set(CoreFeature.PAIRING, CoreFeaturePath.CORE).isFallback)
@@ -89,7 +91,7 @@ class CoreCutoverTest {
         assertEquals(CoreFeaturePath.NATIVE, reloaded.get(CoreFeature.PAIRING).active)
         assertTrue(reloaded.telemetry().contains("pairing=native requested=core"))
 
-        memory.putString(CoreFeature.SYNC.storageKey, "bogus")
-        assertEquals(CoreFeaturePath.NATIVE, CoreCutoverStore(memory).get(CoreFeature.SYNC).requested)
+        memory.putString(CoreFeature.MOVEMENT.storageKey, "bogus")
+        assertEquals(CoreFeaturePath.NATIVE, CoreCutoverStore(memory).get(CoreFeature.MOVEMENT).requested)
     }
 }
