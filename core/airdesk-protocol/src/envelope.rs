@@ -1,6 +1,7 @@
 use std::fmt;
 
 use flatbuffers::{FlatBufferBuilder, WIPOffset};
+use serde::{Deserialize, Serialize};
 
 use crate::fb::{
     finish_envelope_buffer, ControlHeader, ControlHeaderArgs, ControlMessage, ControlMessageArgs,
@@ -12,6 +13,61 @@ pub const FILE_IDENTIFIER: &str = "ADEN";
 pub const VERSION: u32 = 1;
 pub const MAX_ENVELOPE_BYTES: usize = 1024 * 1024;
 pub const MAX_HEADER_STRING_BYTES: usize = 128;
+
+pub mod serde_u64_string {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&value.to_string())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+pub mod serde_sender_role {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use super::SenderRole;
+
+    pub fn serialize<S: Serializer>(value: &SenderRole, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(value.0)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SenderRole, D::Error> {
+        Ok(SenderRole(u8::deserialize(deserializer)?))
+    }
+}
+
+pub mod serde_event_type {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use super::EventType;
+
+    pub fn serialize<S: Serializer>(value: &EventType, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(value.0)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<EventType, D::Error> {
+        Ok(EventType(u8::deserialize(deserializer)?))
+    }
+}
+
+pub mod serde_control_type {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use super::ControlType;
+
+    pub fn serialize<S: Serializer>(value: &ControlType, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(value.0)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ControlType, D::Error> {
+        Ok(ControlType(u8::deserialize(deserializer)?))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AdfpError {
@@ -34,24 +90,33 @@ impl fmt::Display for AdfpError {
 
 impl std::error::Error for AdfpError {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AdfpHeader {
     pub message_id: String,
     pub sender_device_id: String,
+    #[serde(with = "serde_sender_role")]
     pub sender_role: SenderRole,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub correlation_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
+    #[serde(rename = "expiresAt", with = "serde_u64_string")]
     pub expires_at_epoch_millis: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cancellation_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AdfpInputEvent {
     pub version: u32,
+    #[serde(rename = "type", with = "serde_event_type")]
     pub event_type: EventType,
     pub session_id: String,
     pub generation: u32,
     pub seq: u32,
+    #[serde(with = "serde_u64_string")]
     pub timestamp: u64,
     pub x: f32,
     pub y: f32,
@@ -59,40 +124,55 @@ pub struct AdfpInputEvent {
     pub dy: f32,
     pub button: u8,
     pub click_count: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     pub modifiers: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     pub width: f32,
     pub height: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AdfpControlMessage {
     pub version: u32,
+    #[serde(rename = "type", with = "serde_control_type")]
     pub message_type: ControlType,
     pub session_id: String,
     pub generation: u32,
     pub seq: u32,
+    #[serde(with = "serde_u64_string")]
     pub timestamp: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub appearance: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
     pub width: f32,
     pub height: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "payloadType", content = "payload")]
 pub enum AdfpPayload {
+    #[serde(rename = "InputEvent")]
     Input(AdfpInputEvent),
+    #[serde(rename = "ControlMessage")]
     Control(AdfpControlMessage),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AdfpEnvelope {
     pub header: AdfpHeader,
+    #[serde(flatten)]
     pub payload: AdfpPayload,
 }
 
