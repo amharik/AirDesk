@@ -21,6 +21,7 @@ final class AppSettings: ObservableObject {
         static let fabricInputForwarding = "airdesk.fabric.inputForwarding"
         static let fabricRelayURLs = "airdesk.fabric.relayURLs"
         static let browserEndpointEnabled = "airdesk.browserEndpoint.enabled"
+        static let browserVideoEnabled = "airdesk.browserEndpoint.video"
         static let coreMovement = "airdesk.core.movement"
         static let coreEnvelope = "airdesk.core.envelope"
         static let corePairing = "airdesk.core.pairing"
@@ -105,6 +106,10 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(browserEndpointEnabled, forKey: Key.browserEndpointEnabled) }
     }
 
+    @Published var browserVideoEnabled: Bool {
+        didSet { defaults.set(browserVideoEnabled, forKey: Key.browserVideoEnabled) }
+    }
+
     @Published private(set) var coreMovementPath: CoreFeaturePath
     @Published private(set) var coreEnvelopePath: CoreFeaturePath
     @Published private(set) var corePairingPath: CoreFeaturePath
@@ -137,6 +142,7 @@ final class AppSettings: ObservableObject {
         fabricInputForwardingEnabled = defaults.object(forKey: Key.fabricInputForwarding) as? Bool ?? false
         fabricRelayURLs = defaults.string(forKey: Key.fabricRelayURLs) ?? ""
         browserEndpointEnabled = defaults.object(forKey: Key.browserEndpointEnabled) as? Bool ?? false
+        browserVideoEnabled = defaults.object(forKey: Key.browserVideoEnabled) as? Bool ?? false
         coreMovementPath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.coreMovement) ?? "") ?? .native
         coreEnvelopePath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.coreEnvelope) ?? "") ?? .core
         corePairingPath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.corePairing) ?? "") ?? .native
@@ -253,6 +259,7 @@ final class AppSettings: ObservableObject {
         fabricInputForwardingEnabled = false
         fabricRelayURLs = ""
         browserEndpointEnabled = false
+        browserVideoEnabled = false
         coreMovementPath = .native
         coreEnvelopePath = .native
         corePairingPath = .native

@@ -240,7 +240,8 @@ struct SettingsView: View {
         Section {
             BrowserEndpointControls(
                 service: environment.browserEndpoint,
-                enabled: $settings.browserEndpointEnabled
+                enabled: $settings.browserEndpointEnabled,
+                videoEnabled: $settings.browserVideoEnabled
             )
         } header: {
             sectionHeader("Browser presentation")
@@ -639,6 +640,7 @@ struct SettingsView: View {
 private struct BrowserEndpointControls: View {
     @ObservedObject var service: BrowserEndpointService
     @Binding var enabled: Bool
+    @Binding var videoEnabled: Bool
     @State private var copied = false
 
     var body: some View {
@@ -655,6 +657,18 @@ private struct BrowserEndpointControls: View {
         .tint(ADTheme.accent)
 
         if enabled || service.state != .stopped {
+            Toggle(isOn: $videoEnabled) {
+                Label {
+                    Text("H.264 video stream")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.86))
+                } icon: {
+                    Image(systemName: "video")
+                        .foregroundStyle(ADTheme.textSecondary)
+                }
+            }
+            .tint(ADTheme.accent)
+
             HStack(spacing: 11) {
                 Image(systemName: "dot.radiowaves.left.and.right")
                     .font(.system(size: 14, weight: .medium))

@@ -116,29 +116,16 @@ final class AppEnvironment: ObservableObject {
             )
         }
 
-        if UserDefaults.standard.bool(forKey: "browser.video.enabled") {
-            let videoEncoder = VideoToolboxSurfaceEncoder()
-            var videoFrameCount: Int64 = 0
-            var videoEpoch = ContinuousClock.now
-            browserEndpoint.surfaceVideoProvider = { [weak self] in
-                guard let self,
-                      let image = await self.session.desktopSurface.captureBrowserImage(),
-                      let cgImage = image.cgImage,
-                      let pixelBuffer = SurfaceVideoPixelBuffer.make(from: cgImage) else {
-                    return []
+        applyBrowserVideoProvider(enabled: settings.browserVideoEnabled)
+        settings.$browserVideoEnabled
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] enabled in
+                Task { @MainActor in
+                    self?.applyBrowserVideoProvider(enabled: enabled)
                 }
-                videoFrameCount += 1
-                let elapsed = videoEpoch.duration(to: ContinuousClock.now)
-                let timestampMicros = elapsed.components.seconds * 1_000_000
-                    + elapsed.components.attoseconds / 1_000_000_000
-                videoEncoder.encode(
-                    pixelBuffer: pixelBuffer,
-                    timestampMicros: timestampMicros,
-                    keyFrame: videoFrameCount % 90 == 1
-                )
-                return videoEncoder.drain()
             }
-        }
+            .store(in: &cancellables)
 
         display.setPresentationMode(settings.displayMode)
         display.onExternalDisplayConnected = { [weak self] container in
@@ -364,6 +351,34 @@ final class AppEnvironment: ObservableObject {
             )
         } catch {
             browserEndpoint.markFailed(error)
+        }
+    }
+
+    func applyBrowserVideoProvider(enabled: Bool) {
+        guard enabled else {
+            browserEndpoint.surfaceVideoProvider = nil
+            return
+        }
+        let videoEncoder = VideoToolboxSurfaceEncoder()
+        var videoFrameCount: Int64 = 0
+        var videoEpoch = ContinuousClock.now
+        browserEndpoint.surfaceVideoProvider = { [weak self] in
+            guard let self,
+                  let image = await self.session.desktopSurface.captureBrowserImage(),
+                  let cgImage = image.cgImage,
+                  let pixelBuffer = SurfaceVideoPixelBuffer.make(from: cgImage) else {
+                return []
+            }
+            videoFrameCount += 1
+            let elapsed = videoEpoch.duration(to: ContinuousClock.now)
+            let timestampMicros = elapsed.components.seconds * 1_000_000
+                + elapsed.components.attoseconds / 1_000_000_000
+            videoEncoder.encode(
+                pixelBuffer: pixelBuffer,
+                timestampMicros: timestampMicros,
+                keyFrame: videoFrameCount % 90 == 1
+            )
+            return videoEncoder.drain()
         }
     }
 
