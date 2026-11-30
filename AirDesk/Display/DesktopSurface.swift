@@ -209,6 +209,19 @@ final class DesktopSurface {
         maxWidth: CGFloat = 1_280,
         quality: CGFloat = 0.45
     ) async -> DesktopSurfaceSnapshot? {
+        guard let image = await captureBrowserImage(maxWidth: maxWidth) else { return nil }
+        guard let data = image.jpegData(compressionQuality: max(0.1, min(1, quality))) else {
+            return nil
+        }
+        let scale = max(1, image.scale)
+        return DesktopSurfaceSnapshot(
+            jpegData: data,
+            width: max(1, Int(image.size.width * scale)),
+            height: max(1, Int(image.size.height * scale))
+        )
+    }
+
+    func captureBrowserImage(maxWidth: CGFloat = 1_280) async -> UIImage? {
         guard isReady, maxWidth >= 1 else { return nil }
         let bounds = webView.bounds
         guard bounds.width >= 1, bounds.height >= 1 else { return nil }
@@ -219,20 +232,11 @@ final class DesktopSurface {
 
         return await withCheckedContinuation { continuation in
             webView.takeSnapshot(with: configuration) { image, error in
-                guard error == nil,
-                      let image,
-                      let data = image.jpegData(compressionQuality: max(0.1, min(1, quality))) else {
+                guard error == nil, let image else {
                     continuation.resume(returning: nil)
                     return
                 }
-                let scale = max(1, image.scale)
-                continuation.resume(
-                    returning: DesktopSurfaceSnapshot(
-                        jpegData: data,
-                        width: max(1, Int(image.size.width * scale)),
-                        height: max(1, Int(image.size.height * scale))
-                    )
-                )
+                continuation.resume(returning: image)
             }
         }
     }

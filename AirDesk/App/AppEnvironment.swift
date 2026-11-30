@@ -116,6 +116,26 @@ final class AppEnvironment: ObservableObject {
             )
         }
 
+        if UserDefaults.standard.bool(forKey: "browser.video.enabled") {
+            let videoEncoder = VideoToolboxSurfaceEncoder()
+            var videoFrameCount: Int64 = 0
+            browserEndpoint.surfaceVideoProvider = { [weak self] in
+                guard let self,
+                      let image = await self.session.desktopSurface.captureBrowserImage(),
+                      let cgImage = image.cgImage,
+                      let pixelBuffer = SurfaceVideoPixelBuffer.make(from: cgImage) else {
+                    return []
+                }
+                videoFrameCount += 1
+                videoEncoder.encode(
+                    pixelBuffer: pixelBuffer,
+                    timestampMicros: videoFrameCount * 1_000_000,
+                    keyFrame: videoFrameCount % 10 == 1
+                )
+                return videoEncoder.drain()
+            }
+        }
+
         display.setPresentationMode(settings.displayMode)
         display.onExternalDisplayConnected = { [weak self] container in
             self?.session.externalDisplayDidConnect(container)

@@ -43,10 +43,13 @@ final class BrowserEndpointService: ObservableObject {
     @Published private(set) var registeredDisplayCount = 0
 
     var surfaceImageProvider: (@MainActor () async -> BrowserEndpointSurfaceImage?)?
+    var surfaceVideoProvider: (@MainActor () async -> [SurfaceVideoSample])?
+    var videoFallbackInterval: Int = 4
 
     private let tokenLifetime: TimeInterval
     private let now: () -> Date
     private let displaySessionId: String
+    private let tickInterval: Duration
     private var host: BrowserEndpointHost?
     private var workspaceId = "workspace.local"
     private var surfaceTask: Task<Void, Never>?
@@ -56,11 +59,13 @@ final class BrowserEndpointService: ObservableObject {
     init(
         tokenLifetime: TimeInterval = 3_600,
         now: @escaping () -> Date = Date.init,
-        displaySessionId: String = "display.\(UUID().uuidString.lowercased())"
+        displaySessionId: String = "display.\(UUID().uuidString.lowercased())",
+        tickInterval: Duration = .seconds(1)
     ) {
         self.tokenLifetime = tokenLifetime
         self.now = now
         self.displaySessionId = displaySessionId
+        self.tickInterval = tickInterval
     }
 
     func start(
@@ -172,7 +177,7 @@ final class BrowserEndpointService: ObservableObject {
     private func startSurfaceStreamIfNeeded() {
         guard surfaceTask == nil,
               registeredDisplayCount > 0,
-              surfaceImageProvider != nil else {
+              surfaceImageProvider != nil || surfaceVideoProvider != nil else {
             return
         }
         let taskId = UUID()
@@ -184,31 +189,60 @@ final class BrowserEndpointService: ObservableObject {
                     self.surfaceTaskId = nil
                 }
             }
+            var tickCount = 0
             while !Task.isCancelled {
                 let tickStart = ContinuousClock.now
                 guard let self,
-                      self.registeredDisplayCount > 0,
-                      let provider = self.surfaceImageProvider else {
+                      self.registeredDisplayCount > 0 else {
                     return
                 }
-                if let image = await provider(),
+                if let videoProvider = self.surfaceVideoProvider,
                    !Task.isCancelled,
                    self.surfaceTaskId == taskId,
                    let host = self.host,
                    self.registeredDisplayCount > 0 {
-                    self.surfaceRevision &+= 1
-                    let frame = BrowserEndpointSurfaceFrame(
-                        workspaceId: self.workspaceId,
-                        revision: self.surfaceRevision,
-                        width: image.width,
-                        height: image.height,
-                        mimeType: "image/jpeg",
-                        payloadBase64: image.jpegData.base64EncodedString()
-                    )
-                    _ = host.broadcastSurface(frame)
+                    for sample in await videoProvider() {
+                        if Task.isCancelled || self.surfaceTaskId != taskId { break }
+                        self.surfaceRevision &+= 1
+                        let frame = BrowserEndpointVideoFrame(
+                            workspaceId: self.workspaceId,
+                            revision: self.surfaceRevision,
+                            codec: sample.codec,
+                            payloadBase64: sample.data.base64EncodedString(),
+                            keyFrame: sample.keyFrame,
+                            timestampMicros: sample.timestampMicros,
+                            descriptionBase64: sample.description?.base64EncodedString(),
+                            codedWidth: sample.codedWidth,
+                            codedHeight: sample.codedHeight
+                        )
+                        _ = host.broadcastVideo(frame)
+                    }
+                }
+                tickCount += 1
+                let fallbackDue = self.surfaceVideoProvider != nil
+                    ? tickCount % max(1, self.videoFallbackInterval) == 0
+                    : true
+                if fallbackDue,
+                   let provider = self.surfaceImageProvider,
+                   !Task.isCancelled,
+                   self.surfaceTaskId == taskId,
+                   let host = self.host,
+                   self.registeredDisplayCount > 0 {
+                    if let image = await provider() {
+                        self.surfaceRevision &+= 1
+                        let frame = BrowserEndpointSurfaceFrame(
+                            workspaceId: self.workspaceId,
+                            revision: self.surfaceRevision,
+                            width: image.width,
+                            height: image.height,
+                            mimeType: "image/jpeg",
+                            payloadBase64: image.jpegData.base64EncodedString()
+                        )
+                        _ = host.broadcastSurface(frame)
+                    }
                 }
                 let captureDuration = ContinuousClock.now - tickStart
-                let remaining = Duration.seconds(1) - captureDuration
+                let remaining = self.tickInterval - captureDuration
                 try? await Task.sleep(for: max(remaining, .zero))
             }
         }

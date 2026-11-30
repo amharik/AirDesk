@@ -96,6 +96,18 @@ struct BrowserEndpointSurfaceFrame: Equatable, Sendable {
     let payloadBase64: String
 }
 
+struct BrowserEndpointVideoFrame: Equatable, Sendable {
+    let workspaceId: String
+    let revision: UInt64
+    let codec: String
+    let payloadBase64: String
+    let keyFrame: Bool
+    let timestampMicros: Int64
+    let descriptionBase64: String?
+    let codedWidth: Int
+    let codedHeight: Int
+}
+
 enum BrowserEndpointRegistrationResult {
     case accepted(BrowserEndpointRegistration)
     case rejected(BrowserEndpointWireErrorCode, String)
@@ -311,6 +323,57 @@ final class BrowserEndpointHost: @unchecked Sendable {
                 "mimeType": frame.mimeType,
                 "data": frame.payloadBase64
             ]
+            guard let encoded = try? JSONSerialization.data(withJSONObject: message),
+                  let text = String(data: encoded, encoding: .utf8) else {
+                continue
+            }
+            connection.sendText(text)
+            delivered += 1
+        }
+        return delivered
+    }
+
+    @discardableResult
+    func broadcastVideo(_ frame: BrowserEndpointVideoFrame) -> Int {
+        guard !frame.codec.isEmpty,
+              frame.codec.count <= 64,
+              !frame.payloadBase64.isEmpty,
+              frame.payloadBase64.utf8.count <= 8 * 1_024 * 1_024,
+              (1...100_000).contains(frame.codedWidth),
+              (1...100_000).contains(frame.codedHeight),
+              frame.descriptionBase64.map({ $0.utf8.count <= 65_536 }) ?? true else {
+            return 0
+        }
+
+        stateLock.lock()
+        let targets = activeRegistrations.values.compactMap { registration -> (BrowserEndpointRegistration, BrowserEndpointConnection)? in
+            guard registration.workspaceId == frame.workspaceId,
+                  let connection = connections[registration.connectionId] else {
+                return nil
+            }
+            return (registration, connection)
+        }
+        stateLock.unlock()
+
+        var delivered = 0
+        for (registration, connection) in targets {
+            var message: [String: Any] = [
+                "type": "display.video",
+                "workspaceId": registration.workspaceId,
+                "displaySessionId": registration.displaySessionId,
+                "generation": registration.generation,
+                "revision": frame.revision,
+                "mimeType": "video/h264",
+                "codec": frame.codec,
+                "data": frame.payloadBase64,
+                "keyFrame": frame.keyFrame,
+                "timestampMicros": frame.timestampMicros,
+                "codedWidth": frame.codedWidth,
+                "codedHeight": frame.codedHeight
+            ]
+            if let description = frame.descriptionBase64 {
+                message["description"] = description
+            }
             guard let encoded = try? JSONSerialization.data(withJSONObject: message),
                   let text = String(data: encoded, encoding: .utf8) else {
                 continue
