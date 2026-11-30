@@ -15,6 +15,7 @@ final class AppEnvironment: ObservableObject {
     let haptics: Haptics
     let fabric: IrohFabricPeer
     let browserEndpoint: BrowserEndpointService
+    let terminalFabricTransport = IrohTerminalFabricTransport()
     let capabilityCatalog: CapabilityCatalog
     let deviceIdentityStore: DeviceIdentityStore
     let identity: DeviceIdentity?
@@ -164,6 +165,14 @@ final class AppEnvironment: ObservableObject {
         }
         fabric.onMovementFrame = { [weak self] frame in
             self?.session.fabricDidReceive(frame)
+        }
+        fabric.onTerminalFrame = { [weak self] payload in
+            self?.terminalFabricTransport.ingest(payload)
+        }
+        terminalFabricTransport.outbound = { [weak self] payload in
+            guard let self else { throw AirdeskdTransportError.notConnected }
+            let sent = await MainActor.run { self.fabric.sendTerminal(payload) }
+            guard sent else { throw AirdeskdTransportError.notConnected }
         }
         fabric.onPeerConnected = { [weak self] remoteEndpointID in
             self?.session.fabricPeerDidConnect(remoteEndpointID)
