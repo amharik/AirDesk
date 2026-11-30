@@ -50,6 +50,6 @@ Still open (no claims):
 
 ## 5. Verification status
 
-- Web full check: typecheck, lint, 340 tests across 51 files, committed-bundle freshness and license policy pass (9 endpoint-video tests cover the H.264 WebCodecs lane and its JPEG fallback; 8 endpoint-page tests include the four new liveliness/reconnect cases; 2 window-manager tests cover the title-bar zoom; 2 more cover pacing/skip diagnostics).
+- Web full check: typecheck, lint, 344 tests across 52 files, committed-bundle freshness and license policy pass (11 endpoint-video tests cover the H.264 WebCodecs lane, its JPEG fallback and the `?video=1` gate; 8 endpoint-page tests include the four new liveliness/reconnect cases; 2 window-manager tests cover the title-bar zoom; 2 more cover pacing/skip diagnostics).
 - iOS UI flows are exercised by the new `ios.yml` `uitests` job on iPhone and iPad simulators; real-SSH cases self-skip without credentials, as designed.
 - No physical-device, Cast, AirPlay or live-network claim is made by this document.
