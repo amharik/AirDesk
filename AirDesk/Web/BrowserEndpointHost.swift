@@ -399,7 +399,7 @@ final class BrowserEndpointHost: @unchecked Sendable {
             key != connectionId && activeRegistrations[key] == nil ? connection : nil
         }
         stateLock.unlock()
-        for connection in snapshot {
+        for connection in targets {
             connection.sendText(text)
         }
     }
