@@ -1,6 +1,6 @@
 # ADR-017: Workspace orchestration and runtime providers
 
-- **Status:** Proposed — orchestration contracts and provider qualification required
+- **Status:** Accepted — orchestration contracts and provider qualification required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-11-03
 - **Updated:** 2026-11-03 — peer review: provider health checks, circuit breaker and failover state machine
 - **Updated:** 2026-11-03 — peer review round 3: orchestrator placed on `WorkspaceHost`; host-degraded behavior defined

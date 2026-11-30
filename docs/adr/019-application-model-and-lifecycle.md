@@ -1,6 +1,6 @@
 # ADR-019: Application model and lifecycle
 
-- **Status:** Proposed — manifest and lifecycle gates required
+- **Status:** Accepted — manifest and lifecycle gates required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-11-03
 - **Updated:** 2026-11-03 — peer review: manifest schema and sandboxed lifecycle transitions with quotas
 - **Updated:** 2026-11-03 — peer review round 3: lifecycle maps to `observedState`; presentation attribute; cooperative checkpoints; quota enforcement matrix

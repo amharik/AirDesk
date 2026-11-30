@@ -1,6 +1,6 @@
 # ADR-009: Workspace persistence, desired state and recovery
 
-- **Status:** Proposed — implementation and recovery gates required
+- **Status:** Accepted — implementation and recovery gates required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-11-03
 - **Updated:** 2026-11-03 — major amendment for workspace desired/observed state and independent recovery domains
 - **Updated:** 2026-11-03 — research update: per-field merge metadata recorded now; CRDTs confined to Release 5 shared documents

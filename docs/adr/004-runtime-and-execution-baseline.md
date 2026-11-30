@@ -1,6 +1,6 @@
 # ADR-004: Runtime providers and execution baseline
 
-- **Status:** Proposed — packaging, provider and performance gates required
+- **Status:** Accepted — packaging, provider and performance gates required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-10-29
 - **Updated:** 2026-11-03 — Wanix re-scoped as preferred provider; native and browser providers first-class
 - **Updated:** 2026-11-03 — research update: Wanix task drivers and 9P namespaces, WASI 0.2 worlds, WASIX demoted, threading profiles
