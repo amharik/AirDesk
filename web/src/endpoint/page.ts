@@ -9,6 +9,17 @@ import {
 import { WebSocketControlTransport } from './websocket';
 import type { PairingSignalTransport } from '../identity/pairing-signaling';
 import {
+  AdPairLiveSession,
+  createBrowserIdentity,
+  DeviceRegistry,
+  MemoryKeyStore
+} from '../identity';
+import {
+  PairingJoinFlow,
+  type PairingJoinPhase,
+  type PairingJoinSession
+} from './pairing-join';
+import {
   SurfaceVideoDecoder,
   isEncodedVideoFrameMessage
 } from './video';
@@ -20,6 +31,12 @@ import {
 } from './pairing';
 
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/;
+
+const createDefaultPairingJoinSession = (): Promise<PairingJoinSession> =>
+  createBrowserIdentity({ store: new MemoryKeyStore() }).then(
+    (identity) =>
+      new AdPairLiveSession('responder', identity, { registry: new DeviceRegistry() })
+  );
 const MAX_AUTO_RECONNECTS = 8;
 const MAX_PACING_SAMPLES = 16;
 const DEFAULT_SURFACE_STALL_MS = 5_000;
@@ -110,6 +127,9 @@ export interface EndpointPageOptions {
   video?: boolean;
   pairingRelay?: boolean;
   pairingRelaySocketFactory?: (url: string) => PairingRelaySocket;
+  pairingJoinSessionFactory?: (
+    transport: PairingSignalTransport
+  ) => Promise<PairingJoinSession> | PairingJoinSession;
 }
 
 export interface SurfaceLiveness {
@@ -132,6 +152,7 @@ export interface EndpointPageController {
   videoFallback(): string | null;
   pairingRelay(): PairingRelayChannel | null;
   pairingSignalTransport(): PairingSignalTransport | null;
+  pairingJoin(): PairingJoinFlow | null;
   dispose(): void;
 }
 
@@ -189,6 +210,7 @@ export function startEndpointPage(
   let videoFallbackReason: string | null = null;
   let videoDecoder: SurfaceVideoDecoder | null = null;
   let pairingRelayChannel: PairingRelayChannel | null = null;
+  let pairingJoinFlow: PairingJoinFlow | null = null;
 
   interface VideoFrameLike {
     displayWidth: number;
@@ -238,6 +260,78 @@ export function startEndpointPage(
   if (options.pairingRelay ?? config.pairing) {
     pairingRelayChannel = new PairingRelayChannel(derivePairingURL(config.endpoint, config.token), {
       socketFactory: options.pairingRelaySocketFactory
+    });
+    setupPairingPanel();
+  }
+
+  function setupPairingPanel(): void {
+    const panel = requireElement<HTMLElement>(document, 'endpoint-pairing');
+    const codeInput = requireElement<HTMLTextAreaElement>(document, 'pairing-code');
+    const pinInput = requireElement<HTMLInputElement>(document, 'pairing-pin');
+    const joinButton = requireElement<HTMLButtonElement>(document, 'pairing-join');
+    const joinError = requireElement<HTMLElement>(document, 'pairing-error');
+    const sasBox = requireElement<HTMLElement>(document, 'pairing-sas');
+    const sasValue = requireElement<HTMLElement>(document, 'pairing-sas-value');
+    const sasInput = requireElement<HTMLInputElement>(document, 'pairing-sas-input');
+    const confirmButton = requireElement<HTMLButtonElement>(document, 'pairing-confirm');
+    const note = requireElement<HTMLElement>(document, 'pairing-note');
+    panel.hidden = false;
+
+    const updatePhase = (phase: PairingJoinPhase, detail?: { sas?: string; error?: string }): void => {
+      joinError.textContent = phase === 'failed' ? (detail?.error ?? 'Pairing failed.') : '';
+      sasBox.hidden = phase !== 'awaiting-sas' && phase !== 'completed';
+      if (phase === 'awaiting-sas' && detail?.sas) {
+        sasValue.textContent = detail.sas;
+      }
+      if (phase === 'completed') {
+        note.hidden = false;
+        note.textContent = 'The host registered this tab as a trusted peer for this session.';
+      }
+      joinButton.disabled = phase === 'joining' || phase === 'awaiting-sas' || phase === 'completed';
+      confirmButton.disabled = phase !== 'awaiting-sas';
+    };
+
+    const ensureFlow = async (): Promise<PairingJoinFlow> => {
+      if (pairingJoinFlow) return pairingJoinFlow;
+      const relay = pairingRelayChannel;
+      if (!relay) throw new Error('pairing relay is not enabled');
+      const factory = options.pairingJoinSessionFactory ?? createDefaultPairingJoinSession;
+      const session = await factory(pairingRelaySignalTransport(relay));
+      pairingJoinFlow = new PairingJoinFlow({
+        session,
+        transport: pairingRelaySignalTransport(relay),
+        onPhase: updatePhase
+      });
+      return pairingJoinFlow;
+    };
+
+    joinButton.addEventListener('click', () => {
+      void (async () => {
+        const code = codeInput.value.trim();
+        if (!code) {
+          updatePhase('failed', { error: 'Enter the host pairing code first.' });
+          return;
+        }
+        const pin = pinInput.value.trim();
+        try {
+          const flow = await ensureFlow();
+          updatePhase('joining');
+          await flow.join(code, pin === '' ? undefined : pin);
+        } catch (joinError2) {
+          updatePhase('failed', {
+            error: joinError2 instanceof Error ? joinError2.message : String(joinError2)
+          });
+        }
+      })();
+    });
+
+    confirmButton.addEventListener('click', () => {
+      if (!pairingJoinFlow) return;
+      try {
+        pairingJoinFlow.confirm(sasInput.value);
+      } catch {
+        updatePhase('failed', { error: 'The verification code does not match.' });
+      }
     });
   }
 
@@ -475,6 +569,7 @@ export function startEndpointPage(
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    pairingJoinFlow?.dispose();
     pairingRelayChannel?.close();
     videoDecoder?.dispose();
     if (reconnectTimer !== null) {
@@ -510,6 +605,9 @@ export function startEndpointPage(
     },
     pairingSignalTransport(): PairingSignalTransport | null {
       return pairingRelayChannel === null ? null : pairingRelaySignalTransport(pairingRelayChannel);
+    },
+    pairingJoin(): PairingJoinFlow | null {
+      return pairingJoinFlow;
     },
     surfacePacing(): SurfacePacing {
       if (frameIntervalsMs.length === 0) {
