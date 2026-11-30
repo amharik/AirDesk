@@ -73,10 +73,19 @@ enum ADFPEnvelopeCodec {
     static func encodeInput(
         _ event: InputEvent,
         header: ADFPHeader,
-        now: Date = Date()
+        now: Date = Date(),
+        core: ADFPEnvelopeCoreBridge? = nil
     ) throws -> Data {
         let event = try event.validated()
         try validate(header, now: now)
+        if let core,
+           let data = try coreEncoded(
+               core,
+               now: now,
+               envelopeJSON: { try ADFPEnvelopeJSON.inputEnvelopeJSON(event, header: header) }
+           ) {
+            return data
+        }
 
         var builder = FlatBufferBuilder(initialSize: 1024)
         let sessionId = builder.create(string: event.sessionId)
@@ -114,9 +123,18 @@ enum ADFPEnvelopeCodec {
     static func encodeControl(
         _ message: ADFPControlMessage,
         header: ADFPHeader,
-        now: Date = Date()
+        now: Date = Date(),
+        core: ADFPEnvelopeCoreBridge? = nil
     ) throws -> Data {
         try validate(header, now: now)
+        if let core,
+           let data = try coreEncoded(
+               core,
+               now: now,
+               envelopeJSON: { try ADFPEnvelopeJSON.controlEnvelopeJSON(message, header: header) }
+           ) {
+            return data
+        }
 
         var builder = FlatBufferBuilder(initialSize: 1024)
         let sessionId = builder.create(string: message.sessionId)
@@ -142,8 +160,15 @@ enum ADFPEnvelopeCodec {
         return try finish(builder: &builder, payloadType: .controlmessage, payload: control, header: header)
     }
 
-    static func decode(_ data: Data, now: Date = Date()) throws -> ADFPDecodedEnvelope {
+    static func decode(
+        _ data: Data,
+        now: Date = Date(),
+        core: ADFPEnvelopeCoreBridge? = nil
+    ) throws -> ADFPDecodedEnvelope {
         try validateEnvelope(data)
+        if let core, let decoded = try decodeCore(core, data: data, now: now) {
+            return decoded
+        }
         var buffer = ByteBuffer(data: data)
         let envelope: AirDesk_Protocol__Envelope = getRoot(byteBuffer: &buffer)
 
@@ -165,6 +190,51 @@ enum ADFPEnvelopeCodec {
         default:
             throw ADFPEnvelopeError.unsupportedPayload
         }
+    }
+
+    private static func coreEncoded(
+        _ core: ADFPEnvelopeCoreBridge,
+        now: Date,
+        envelopeJSON: () throws -> String
+    ) throws -> Data? {
+        do {
+            let json = try envelopeJSON()
+            let data = try core.encode(json, nowEpochMillis: nowEpochMillis(now))
+            guard data.count <= maxEnvelopeBytes else { throw ADFPEnvelopeError.oversized }
+            return data
+        } catch let error as ADFPEnvelopeError {
+            throw error
+        } catch {
+            return nil
+        }
+    }
+
+    private static func decodeCore(
+        _ core: ADFPEnvelopeCoreBridge,
+        data: Data,
+        now: Date
+    ) throws -> ADFPDecodedEnvelope? {
+        do {
+            let json = try core.decode(data, nowEpochMillis: nowEpochMillis(now))
+            let parsed = try ADFPEnvelopeJSON.parseEnvelope(json)
+            guard let header = parsed.header else { throw ADFPEnvelopeError.headerMissing }
+            switch parsed.payloadType {
+            case "InputEvent":
+                return ADFPDecodedEnvelope(header: header, payload: .input(try ADFPEnvelopeJSON.decodedInput(parsed)))
+            case "ControlMessage":
+                return ADFPDecodedEnvelope(header: header, payload: .control(try ADFPEnvelopeJSON.decodedControl(parsed)))
+            default:
+                return nil
+            }
+        } catch let error as ADFPEnvelopeError {
+            throw error
+        } catch {
+            return nil
+        }
+    }
+
+    private static func nowEpochMillis(_ now: Date) -> UInt64 {
+        UInt64(max(0, now.timeIntervalSince1970 * 1000))
     }
 
     private static func finish(
