@@ -135,9 +135,7 @@ pub fn core_adfp_encode(
 ) -> Result<Vec<u8>, CoreAdfpError> {
     let envelope: AdfpEnvelope = serde_json::from_str(&envelope_json)?;
     match envelope.payload {
-        AdfpPayload::Input(event) => {
-            Ok(encode_input(&event, &envelope.header, now_epoch_millis)?)
-        }
+        AdfpPayload::Input(event) => Ok(encode_input(&event, &envelope.header, now_epoch_millis)?),
         AdfpPayload::Control(message) => Ok(encode_control(
             &message,
             &envelope.header,
