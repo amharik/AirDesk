@@ -31,15 +31,22 @@
 4. Gesture-tutorial overlay (CUJ-3): `desktop.js` shows an accessible `#gesture-tutorial` dialog with the Air Cursor gesture list on first launch (Help → Show Gestures re-opens it anytime; `?gestures=1` forces it). Shown-once is persisted as `gesture-tutorial=seen`, dismissal as `done`. UI-test probe launches (`window.AIRDESK_UITEST_PROBE`) never auto-show it, keeping the existing `AirDeskUITests` flows deterministic; `GestureTutorialTests` covers the Help path, dismissal, and the probe skip.
 5. Title-bar double-click zoom in the window manager: double-clicking a window title bar toggles maximize/restore (macOS convention); double-clicks on traffic-light buttons are ignored. No new timers or layout work on the movement path.
 
-## 4. Sequenced next (not yet implemented — no claims)
+## 4. Sequenced next (updated after this cycle)
+
+Shipped in this cycle:
+
+1. **Persistent terminal wiring (CUJ-3/7, priority 1).** `PersistentTerminalController` (`AirDesk/Remote/PersistentTerminalController.swift`) now drives `PersistentTerminalSession` over any `PersistentTerminalTransport`: resume loads the last acknowledged sequence from a `PersistentTerminalAckStore` (`UserDefaultsTerminalAckStore`) and attaches with `replayFromSequence`, delivered bytes are acknowledged and persisted so a killed app resumes the live shell without lost bytes, and replay gaps are reported instead of acknowledged. Covered by `AirDeskTests/PersistentTerminalControllerTests.swift` (fresh attach, crash-resume, gap hold, write/resize frames, exit). A concrete socket/Iroh transport remains gated on P5-04 deployment.
+2. **Gesture tutorial default-on (CUJ-1, priority 3).** Shipped with `GestureTutorialTests` coverage; see section 3.
+3. **Host surface pacing (CUJ-5, priority 5, host side).** `BrowserEndpointService` now paces the 1 Hz surface tick from tick start (`Task.sleep(for: max(remaining, .zero))`) so slow JPEG captures no longer drift the cadence; revisions stay contiguous by design, so the web `surfacePacing()` skip counter reports real gaps only.
+
+Still open (no claims):
 
 | Priority | Improvement | CUJ | Where | Gated by |
 | --- | --- | --- | --- | --- |
-| 1 | Wire `PersistentTerminalSession` + `airdeskd` replay into the terminal controllers and web bridge so a killed app resumes the live shell | CUJ-3, CUJ-7 | `AirDesk/Web/TerminalBridge.swift`, `AirDesk/Remote/**`, `web/src/terminal/**` | Transport deployment (P5-04) |
-| 2 | Auto-activate workspace sync after SAS on both peers (drop the manual Settings step) | CUJ-6 | `AirDesk/Identity/PairingLiveSession.swift`, `web/src/identity/session-keys.ts` | P1-02 follow-up; automatic transport-key distribution |
-| 3 | Re-surface the gesture tutorial from the Welcome note as a first-launch overlay with an explicit "show again" entry in Help | CUJ-1 | `desktop.js`, `apps.js`, native welcome routing | None; vanilla shell change needs UI-test coverage first |
-| 4 | Terminal window resize on device rotation bridged into the floating window and PTY | CUJ-2 | `AirDesk/Web/TerminalBridge.swift` | Upstream Wanix/`rc` change; unkernel ADR-029 trial is the alternative path |
-| 5 | Frame pacing and dropped-frame diagnostics for the 1 Hz browser JPEG stream while the video pipeline (P5-02/03) lands | CUJ-5 | `web/src/endpoint/page.ts`, Swift host service | P5-02/03 encoder/decoder paths |
+| 1 | Deploy a concrete `PersistentTerminalTransport` (airdeskd Unix socket on the host, Iroh channel from the controller) so the wired replay path runs live | CUJ-3, CUJ-7 | `AirDesk/Remote/**`, `core/airdeskd` | P5-04 transport deployment |
+| 2 | Automatic transport-key distribution at pairing time — note: sync activation already follows SAS confirmation automatically in `PairingSettingsView.confirm(_:)` (this cycle's audit corrected the earlier "manual Settings step" claim; no code change needed) | CUJ-6 | `AirDesk/Features/Settings/PairingSettingsView.swift`, `AirDesk/Sync/WorkspaceSyncRuntime.swift` | P1-02 follow-up |
+| 3 | Terminal window resize on device rotation into floating windows — the web → `TerminalBridge` `resize` action → `CapabilityScopedTerminal` → PTY path exists; the remaining work is floating-window relayout inside Wanix/`rc` on viewport change | CUJ-2 | `web/src/desktop/**`, upstream Wanix | Upstream Wanix/`rc` change; unkernel ADR-029 trial is the alternative path |
+| 4 | Video pipeline (P5-02/03) encoder/decoder for sub-second surface streaming | CUJ-5 | Swift host encoder, web decoder | P5-02/03 |
 
 ## 5. Verification status
 

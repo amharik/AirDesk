@@ -185,6 +185,7 @@ final class BrowserEndpointService: ObservableObject {
                 }
             }
             while !Task.isCancelled {
+                let tickStart = ContinuousClock.now
                 guard let self,
                       self.registeredDisplayCount > 0,
                       let provider = self.surfaceImageProvider else {
@@ -206,7 +207,9 @@ final class BrowserEndpointService: ObservableObject {
                     )
                     _ = host.broadcastSurface(frame)
                 }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                let captureDuration = ContinuousClock.now - tickStart
+                let remaining = Duration.seconds(1) - captureDuration
+                try? await Task.sleep(for: max(remaining, .zero))
             }
         }
     }
