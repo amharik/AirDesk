@@ -16,10 +16,6 @@ class WorkspaceSyncRuntime(
 ) {
     fun mergeSnapshots(localJson: String, remoteJson: String): String? {
         val bridge = core ?: return null
-        return try {
-            bridge.mergeSnapshots(localJson, remoteJson)
-        } catch (error: Exception) {
-            null
-        }
+        return runCatching { bridge.mergeSnapshots(localJson, remoteJson) }.getOrNull()
     }
 }

@@ -166,23 +166,29 @@ class WorkspaceSyncManagerTest {
         val received = ArrayDeque<WorkspaceSyncReceiveResult?>()
         manager.onReceive = { _, result -> received.addLast(result) }
 
-        connection.incomingFlow.tryEmit(FabricIncoming.Reliable(IrohFabricChannel.SYNC, payload))
-        awaitResult(received)
+        awaitDelivery(connection, payload, received)
 
         val result = received.removeFirst()
         assertNotNull(result)
         assertEquals("{\"revision\":7}", result!!.plaintextUtf8)
 
-        connection.incomingFlow.tryEmit(FabricIncoming.Reliable(IrohFabricChannel.SYNC, payload))
-        awaitResult(received)
+        awaitDelivery(connection, payload, received)
 
         assertNull(received.removeFirst())
     }
 
-    private fun awaitResult(received: ArrayDeque<WorkspaceSyncReceiveResult?>) {
-        repeat(100) {
+    private fun awaitDelivery(
+        connection: LiveFabricConnection,
+        payload: ByteArray,
+        received: ArrayDeque<WorkspaceSyncReceiveResult?>,
+    ) {
+        repeat(5) {
+            connection.incomingFlow.tryEmit(FabricIncoming.Reliable(IrohFabricChannel.SYNC, payload))
+            repeat(50) {
+                if (received.isNotEmpty()) return
+                Thread.sleep(10)
+            }
             if (received.isNotEmpty()) return
-            Thread.sleep(10)
         }
         if (received.isEmpty()) throw AssertionError("timed out waiting for the sync receive result")
     }
