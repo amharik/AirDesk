@@ -116,10 +116,8 @@ mod tests {
     }
 
     fn shared_fixtures() -> Vec<Value> {
-        serde_json::from_str(include_str!(
-            "../../../protocol/fixtures/movement-v12.json"
-        ))
-        .expect("shared movement fixtures parse")
+        serde_json::from_str(include_str!("../../../protocol/fixtures/movement-v12.json"))
+            .expect("shared movement fixtures parse")
     }
 
     fn fixture_bytes(fixture: &Value) -> Vec<u8> {
@@ -153,10 +151,8 @@ mod tests {
                     seq: u32::try_from(expected["seq"].as_u64().expect("seq")).unwrap(),
                     x: expected["x"].as_f64().expect("x") as f32,
                     y: expected["y"].as_f64().expect("y") as f32,
-                    button_mask: u8::try_from(
-                        expected["buttonMask"].as_u64().expect("buttonMask")
-                    )
-                    .unwrap(),
+                    button_mask: u8::try_from(expected["buttonMask"].as_u64().expect("buttonMask"))
+                        .unwrap(),
                     modifiers: modifier_mask(expected["modifiers"].as_array().expect("modifiers")),
                 }
             );
