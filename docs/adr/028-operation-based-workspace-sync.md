@@ -1,11 +1,21 @@
 # ADR-028: Operation-based workspace sync
 
-- **Status:** Accepted — core operation log and snapshot facade implemented; iOS/web cutover landed; Android merges snapshots through the shared-core `coreSyncMergeSnapshots` binding via `WorkspaceSyncRuntime` with availability-gated cutover; Android sync transport integration remains pending
+- **Status:** Accepted — core operation log and snapshot facade implemented; iOS/web cutover landed; Android merges snapshots through the shared-core `coreSyncMergeSnapshots` binding via `WorkspaceSyncRuntime` with availability-gated cutover; Android gained the sealed sync-envelope codec, persistent outbox, fabric SYNC-channel transport and coordinator (`WorkspaceSyncCoordinator`) validated against `protocol/fixtures/sync/envelope-v1.json`
 - **Date:** 2026-11-13
 - **Deciders:** Workspace and shared-core engineering
 - **Related:** ADR-009, ADR-016, ADR-020, ADR-024, P3-03, P4-11
 
 ## Context
+
+On 2026-11-30 the Android transport layer landed: `SyncEnvelopeCodec` mirrors
+the web/iOS AES-256-GCM + HKDF-SHA256 sealed-envelope wire contract (12-byte
+nonce, 128-bit tag, canonical AAD JSON array, standard padded base64),
+`WorkspaceSyncOutbox` persists the pending envelopes and per-sender replay
+guards on `KeyValueStore`, `FabricSyncTransport` binds the reliable
+`SYNC(5)` fabric channel, and `WorkspaceSyncCoordinator` orchestrates
+publish/flush/receive with a core-first snapshot merge through
+`WorkspaceSyncRuntime` (graceful skip when the binding is unavailable).
+App-level wiring onto live fabric connections remains pending.
 
 The current workspace sync path carries field patches with `revision` and
 `deviceId`, then applies `lww`, `append-log` or `manual` merge classes at the
