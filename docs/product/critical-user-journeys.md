@@ -43,9 +43,9 @@ Still open (no claims):
 
 | Priority | Improvement | CUJ | Where | Gated by |
 | --- | --- | --- | --- | --- |
-| 1 | Deploy a concrete `PersistentTerminalTransport` (airdeskd Unix socket on the host, Iroh channel from the controller) so the wired replay path runs live | CUJ-3, CUJ-7 | `AirDesk/Remote/**`, `core/airdeskd` | P5-04 transport deployment |
+| 1 | Ship the concrete fabric transport into live paths: `FabricFrameChannel` (byte-transport-to-frame adapter, multi-observer) + `AirdeskdTerminalTransport` (NWConnection Unix-socket adapter) now exist and are unit-tested; remaining is host-side socket serving in `core/airdeskd` and the Iroh-channel variant so `PersistentTerminalController` runs against a live daemon | CUJ-3, CUJ-7 | `AirDesk/Remote/AirdeskdTerminalTransport.swift`, `core/airdeskd` | P5-04 live deployment + Iroh variant |
 | 2 | Automatic transport-key distribution at pairing time — note: sync activation already follows SAS confirmation automatically in `PairingSettingsView.confirm(_:)` (this cycle's audit corrected the earlier "manual Settings step" claim; no code change needed) | CUJ-6 | `AirDesk/Features/Settings/PairingSettingsView.swift`, `AirDesk/Sync/WorkspaceSyncRuntime.swift` | P1-02 follow-up |
-| 3 | Terminal window resize on device rotation into floating windows — the web → `TerminalBridge` `resize` action → `CapabilityScopedTerminal` → PTY path exists; the remaining work is floating-window relayout inside Wanix/`rc` on viewport change | CUJ-2 | `web/src/desktop/**`, upstream Wanix | Upstream Wanix/`rc` change; unkernel ADR-029 trial is the alternative path |
+| 3 | Terminal window resize on device rotation into floating windows — the web → `TerminalBridge` `resize` action → `CapabilityScopedTerminal` → PTY path exists, and the bundled desktop shell already relayouts floating windows on viewport change (`desktop.js` resize handlers clamp/resize both WinBox and legacy windows); the remaining work is equivalent relayout inside upstream Wanix/`rc` when windows live there | CUJ-2 | upstream Wanix/`rc` | Upstream Wanix/`rc` change; unkernel ADR-029 trial is the alternative path |
 | 4 | Video pipeline (P5-02/03) encoder/decoder for sub-second surface streaming | CUJ-5 | Swift host encoder, web decoder | P5-02/03 |
 
 ## 5. Verification status
