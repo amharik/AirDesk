@@ -40,6 +40,7 @@ final class AppEnvironment: ObservableObject {
     @Published private(set) var workspaceRestoreError: String?
     @Published private(set) var workspaceHostState: WorkspaceHostState = .active
     @Published private(set) var workspaceLifecycle: WorkspaceLifecycleStore?
+    @Published private(set) var browserPairingBridge: AdPairRelayBridge?
 
     var workspaceStatusPresentation: WorkspaceStatusPresentation? {
         if let workspaceRestoreError {
@@ -338,6 +339,7 @@ final class AppEnvironment: ObservableObject {
     func applyBrowserEndpointSettings() {
         guard settings.browserEndpointEnabled else {
             browserEndpoint.stop()
+            browserPairingBridge = nil
             return
         }
 
@@ -352,6 +354,37 @@ final class AppEnvironment: ObservableObject {
         } catch {
             browserEndpoint.markFailed(error)
         }
+    }
+
+    func activateBrowserPairingRelay(mode: AdPairCode.Mode) throws {
+        guard let identity else {
+            throw AdPairLiveError.peerUnavailable("This device identity is unavailable.")
+        }
+        let endpointID = fabric.endpointID
+        guard !endpointID.isEmpty else {
+            throw AdPairLiveError.peerUnavailable("The fabric endpoint is not ready.")
+        }
+        let bridge = AdPairRelayBridge(
+            identity: identity,
+            registry: deviceRegistry,
+            channelBinding: try AdPairChannelBinding(kind: .irohEndpoint, value: endpointID)
+        )
+        guard browserEndpoint.attachPairingBridge(bridge) else {
+            throw AdPairLiveError.peerUnavailable("The browser endpoint host is not running.")
+        }
+        do {
+            try bridge.startHost(mode: mode)
+        } catch {
+            browserEndpoint.detachPairingBridge()
+            throw error
+        }
+        browserPairingBridge = bridge
+    }
+
+    func cancelBrowserPairingRelay() {
+        browserPairingBridge?.cancel()
+        browserEndpoint.detachPairingBridge()
+        browserPairingBridge = nil
     }
 
     func applyBrowserVideoProvider(enabled: Bool) {

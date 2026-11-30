@@ -48,6 +48,24 @@ final class BrowserEndpointService: ObservableObject {
     var videoFallbackInterval: Int = 4
     var videoTickInterval: Duration = .milliseconds(33)
 
+    private var pairingBridge: AdPairRelayBridge?
+
+    @discardableResult
+    func attachPairingBridge(_ bridge: AdPairRelayBridge) -> Bool {
+        guard let currentHost = host, state == .running else { return false }
+        pairingBridge = bridge
+        bridge.attach(to: currentHost)
+        return true
+    }
+
+    func detachPairingBridge() {
+        guard let bridge = pairingBridge else { return }
+        if let currentHost = host {
+            bridge.detach(from: currentHost)
+        }
+        pairingBridge = nil
+    }
+
     private let tokenLifetime: TimeInterval
     private let now: () -> Date
     private let displaySessionId: String
@@ -154,6 +172,7 @@ final class BrowserEndpointService: ObservableObject {
 
     func stop() {
         stopSurfaceStream()
+        detachPairingBridge()
         let currentHost = host
         host = nil
         currentHost?.stop()

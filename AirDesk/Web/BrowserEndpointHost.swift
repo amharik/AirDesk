@@ -137,6 +137,7 @@ final class BrowserEndpointHost: @unchecked Sendable {
     var onDisplayRegistered: ((BrowserEndpointRegistration) -> Void)?
     var onDisplayUpdated: ((BrowserEndpointDisplayUpdate) -> Void)?
     var onConnectionClosed: ((UUID) -> Void)?
+    var onPairingText: ((String) -> Void)?
 
     init(configuration: BrowserEndpointHostConfiguration) throws {
         guard BrowserEndpointValidation.isValidPath(configuration.path) else {
@@ -394,9 +395,22 @@ final class BrowserEndpointHost: @unchecked Sendable {
               text.utf8.count <= 64 * 1024 else {
             return
         }
+        onPairingText?(text)
+        deliverPairingText(text, excluding: connectionId)
+    }
+
+    func broadcastPairingText(_ text: String) {
+        guard !text.isEmpty,
+              text.utf8.count <= 64 * 1024 else {
+            return
+        }
+        deliverPairingText(text, excluding: nil)
+    }
+
+    private func deliverPairingText(_ text: String, excluding sender: UUID?) {
         stateLock.lock()
         let targets = connections.compactMap { key, connection in
-            key != connectionId && activeRegistrations[key] == nil ? connection : nil
+            key != sender && activeRegistrations[key] == nil ? connection : nil
         }
         stateLock.unlock()
         for connection in targets {
