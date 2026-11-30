@@ -312,12 +312,13 @@ class WorkspaceSyncTransportTest {
             runtime = WorkspaceSyncRuntime(
                 object : WorkspaceSyncCoreBridge {
                     override fun mergeSnapshots(localJson: String, remoteJson: String): String {
-                        assertEquals("{\"workspaceId\":\"ws-1\",\"revision\":4}", localJson)
+                        assertEquals("{\"workspaceId\":\"ws-1\",\"revision\":3}", localJson)
                         return mergedJson
                     }
                 }
             ),
         )
+        receiver.localSnapshotJson = "{\"workspaceId\":\"ws-1\",\"revision\":3}"
 
         val received = receiver.receive(senderTransport.sent.single())!!
         assertEquals("{\"workspaceId\":\"ws-1\",\"revision\":4}", received.plaintextUtf8)

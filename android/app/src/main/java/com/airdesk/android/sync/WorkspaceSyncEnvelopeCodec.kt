@@ -132,6 +132,7 @@ object SyncEnvelopeCodec {
         val sealed = try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(SYNC_TAG_BYTES * 8, nonceBytes))
+            cipher.updateAAD(canonicalAad(header))
             cipher.doFinal(plaintext)
         } catch (error: Exception) {
             throw SyncEnvelopeError(SyncEnvelopeErrorCode.InvalidEnvelope, "could not encrypt the payload.")
@@ -158,6 +159,7 @@ object SyncEnvelopeCodec {
         val plaintext = try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(SYNC_TAG_BYTES * 8, nonce))
+            cipher.updateAAD(canonicalAad(envelope))
             cipher.doFinal(ciphertext)
         } catch (error: Exception) {
             throw SyncEnvelopeError(SyncEnvelopeErrorCode.AuthenticationFailed, "envelope authentication failed for this key and metadata.")
