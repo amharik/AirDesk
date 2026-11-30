@@ -43,6 +43,7 @@ name = "airdesk-protocol"
 version = "0.1.0"
 dependencies = [
  "flatbuffers",
+ "serde_json",
 ]
 
 [[package]]

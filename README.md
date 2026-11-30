@@ -23,13 +23,14 @@ The target runtime baseline is WASI 0.2 worlds; WASI 0.3 is an evaluation target
 | AirPlay / external display | Implemented |
 | Google Cast receiver | Development app |
 | iOS unit tests | 585 passing; 1 skipped |
-| Web tests | 331 passing across 50 files |
+| Web tests | 332 passing across 51 files |
 | Android unit tests | 174 passing; precision input controller, Iroh direct pairing with QR/PIN UI and debug APK built; on-device install pending |
 | iPad UI suite | Passing; 1 opt-in test skipped |
 | Workspace model and orchestration | Implemented with tests |
 | Device identity, protocol and local registry | Native PIN/QR-code pairing over Iroh with QR camera scanning, SAS confirmation and pending-until-SAS device trust plus known-device revoke/remove implemented; browser signaling-channel integration, capability revocation distribution and native invocation enforcement pending |
 | Device capability catalog | iOS and Android advertise local capabilities; capture streaming, file transfer and remote invocation pending |
 | Shared core FFI | UniFFI Swift/Kotlin bindings and a deterministic WASM module build from `core/`; iOS movement plus iOS/web workspace snapshot merge are cut over behind persisted flags with native fallback, while envelope/pairing remain gated and Android has no sync runtime |
+| Cross-language conformance | Shared protocol fixtures in `protocol/fixtures/` are single-sourced and consumed by the Rust, web, iOS and Android suites; see the [cross-language conformance guide](docs/architecture/cross-language-conformance.md) |
 | Browser endpoint, sync and collaboration | Loopback host service, view-only surface streaming and app wiring implemented; non-loopback transport pending |
 | App Store release | Not yet |
 
