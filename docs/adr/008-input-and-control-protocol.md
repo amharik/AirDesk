@@ -1,6 +1,6 @@
 # ADR-008: Canonical input and control protocol
 
-- **Status:** Proposed — schema generation and contract tests required
+- **Status:** Accepted — schema generation and contract tests required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-10-29
 - **Updated:** 2026-11-03 — Input source, focus owner and controller arbitration added
 - **Updated:** 2026-11-03 — peer review: dual-path wire discriminator, FlatBuffers evolution rules and conformance gate

@@ -1,6 +1,6 @@
 # ADR-015: Workspace ownership, session ownership and multi-controller
 
-- **Status:** Proposed — ownership and arbitration gates required
+- **Status:** Accepted — ownership and arbitration gates required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-11-03
 - **Updated:** 2026-11-03 — workspace, session and controller ownership separated
 - **Updated:** 2026-11-03 — peer review: epoch-fenced input leases and controller role taxonomy
