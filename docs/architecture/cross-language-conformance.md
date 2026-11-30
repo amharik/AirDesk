@@ -17,9 +17,9 @@ exists and where its boundary sits.
 | `packed-frames.json` | `airdesk-protocol` tests | `protocol.test.ts` | — | — |
 | `movement-v12.json` | `airdesk-protocol` tests | `movement.test.ts` | — | `PackedMovementFrameTest.kt` |
 | `input/one-euro-v1.json` | `airdesk-protocol` tests | `movement.test.ts` | `OneEuroFilterTests.swift` | — |
-| `adfp/envelope-v1.json` | `airdesk-protocol` tests | `adfp.test.ts` | `ADFPEnvelopeCodecTests.swift` | `AdfpEnvelopeFixtureTest.kt` |
-| `resource-blob/blake3-handle-v1.json` | — | `resource.test.ts` | `ResourceCompoundCodecTests.swift` | `ResourceCompoundCodecTest.kt` |
-| `resource-compound/walk-open-read-clunk-v1.json` | — | `resource.test.ts` | `ResourceCompoundCodecTests.swift` | `ResourceCompoundCodecTest.kt` |
+| `adfp/envelope-v1.json` | `airdesk-protocol` tests, `airdesk-ffi`/`airdesk-wasm` codec-export tests | `adfp.test.ts` | `ADFPEnvelopeCodecTests.swift` | `AdfpEnvelopeFixtureTest.kt` |
+| `resource-blob/blake3-handle-v1.json` | `airdesk-protocol` tests | `resource.test.ts` | `ResourceCompoundCodecTests.swift` | `ResourceCompoundCodecTest.kt` |
+| `resource-compound/walk-open-read-clunk-v1.json` | `airdesk-protocol` tests | `resource.test.ts` | `ResourceCompoundCodecTests.swift` | `ResourceCompoundCodecTest.kt` |
 | `spake2plus-p256-rfc9383.json` | `airdesk-pairing` tests, `airdesk-ffi` tests | `spake2plus.test.ts` | — | — |
 | `sync/merge-snapshots-v1.json` | `airdesk-sync` tests | `sync-merge-conformance.test.ts` | — | — |
 | `sync/operation-log-v1.json` | `airdesk-sync` tests | — | — | — |
@@ -51,8 +51,12 @@ lands, it must consume the existing fixture rather than duplicating vectors.
 5. **Native fallbacks are conformance-tested too.** Each platform keeps a
    native implementation that runs when the shared core binding is unavailable
    (cutover flags in `web/src/core/cutover.ts` and the platform equivalents).
-   A native implementation without a shared-fixture test is drift waiting to
-   happen; adding the fixture test is part of landing the implementation.
+   Availability is decided by probes that exercise the real binding
+   (`CoreMovementSupport`, `CoreEnvelopeSupport`, `CoreSyncSupport` and their
+   platform equivalents); the envelope path defaults to shared-core whenever
+   its probe passes. A native implementation without a shared-fixture test is
+   drift waiting to happen; adding the fixture test is part of landing the
+   implementation.
 6. **Sync conflict scenarios are corpus-driven.** Web-side conflict semantics
    have their own corpus in `web/test/fixtures/sync-conflicts/`; the shared
    `sync/merge-snapshots-v1.json` fixture pins the merge results that the Rust
