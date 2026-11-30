@@ -1,6 +1,6 @@
 # ADR-014: Browser endpoint topology and host service
 
-- **Status:** Proposed — endpoint and host-service qualification required
+- **Status:** Accepted — endpoint and host-service qualification required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-11-03
 - **Updated:** 2026-11-03 — browser re-scoped as a presentation endpoint; local agent is not workspace authority
 - **Updated:** 2026-11-03 — peer review: client-only browser WebTransport, reverse-stream registration and Happy Eyeballs fallback
