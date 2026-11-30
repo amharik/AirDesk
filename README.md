@@ -23,7 +23,7 @@ The target runtime baseline is WASI 0.2 worlds; WASI 0.3 is an evaluation target
 | AirPlay / external display | Implemented |
 | Google Cast receiver | Development app |
 | iOS unit tests | 585 passing; 1 skipped |
-| Web tests | 332 passing across 51 files |
+| Web tests | 333 passing across 51 files |
 | Android unit tests | 174 passing; precision input controller, Iroh direct pairing with QR/PIN UI and debug APK built; on-device install pending |
 | iPad UI suite | Passing; 1 opt-in test skipped |
 | Workspace model and orchestration | Implemented with tests |
