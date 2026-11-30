@@ -1,6 +1,6 @@
 # ADR-005: Display profiles, transport, and wire framing
 
-- **Status:** Proposed — hardware and latency qualification required
+- **Status:** Accepted — hardware and latency qualification required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-10-29
 - **Updated:** 2026-11-03 — display endpoints separated from workspace authority
 - **Updated:** 2026-11-03 — peer review: Cast message pacing and payload fragmentation limits

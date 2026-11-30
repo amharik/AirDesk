@@ -1,6 +1,6 @@
 # ADR-029: unkernel as a Linux-ABI execution provider
 
-- **Status:** Proposed — research trial, no product cutover
+- **Status:** Accepted — research trial, no product cutover (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-11-30
 - **Deciders:** Engineering lead
 - **Scope:** Runtime provider registry, execution engine strategy (RT-04), portable tier (RF-05/S6), dependency admission
