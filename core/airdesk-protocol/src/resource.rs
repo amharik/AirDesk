@@ -378,10 +378,7 @@ mod tests {
             request.request_id,
             fixture_u64(&fixture["request"]["requestId"])
         );
-        assert_eq!(
-            request.fid,
-            fixture_u64(&fixture["request"]["fid"]) as u32
-        );
+        assert_eq!(request.fid, fixture_u64(&fixture["request"]["fid"]) as u32);
         assert_eq!(
             request.new_fid,
             fixture_u64(&fixture["request"]["newFid"]) as u32
@@ -448,8 +445,7 @@ mod tests {
     #[test]
     fn large_compound_result_returns_blake3_handle() {
         let fixture = compound_fixture();
-        let result =
-            decode_compound_result(&fixture_hex(&fixture["blobResult"], "hex")).unwrap();
+        let result = decode_compound_result(&fixture_hex(&fixture["blobResult"], "hex")).unwrap();
         assert!(result.data.is_empty());
         assert_eq!(
             result.request_id,
