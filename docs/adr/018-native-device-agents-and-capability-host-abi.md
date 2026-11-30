@@ -1,6 +1,6 @@
 # ADR-018: Native device agents and capability host ABI
 
-- **Status:** Proposed — platform agent and capability ABI gates required
+- **Status:** Accepted — platform agent and capability ABI gates required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-11-03
 - **Updated:** 2026-11-03 — peer review: WASI 0.2 Component Model WIT host ABI
 - **Updated:** 2026-11-03 — peer review round 3: cross-runtime is a gate; WASI 0.3 `stream<T>`; `forkpty()` macOS only; no display frame submission

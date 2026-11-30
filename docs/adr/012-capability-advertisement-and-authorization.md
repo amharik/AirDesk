@@ -1,6 +1,6 @@
 # ADR-012: Capability advertisement, invocation and authorization
 
-- **Status:** Proposed — capability and authorization gates required
+- **Status:** Accepted — capability and authorization gates required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-11-03
 - **Updated:** 2026-11-03 — capability leases and application context added
 - **Updated:** 2026-11-03 — peer review: compact COSE_Sign1 capability tokens with bounded delegation depth
