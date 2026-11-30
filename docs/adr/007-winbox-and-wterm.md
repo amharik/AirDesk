@@ -1,6 +1,6 @@
 # ADR-007: Adopt WinBox for window mechanics and wterm for terminal emulation
 
-- **Status:** Proposed — WinBox parity and wterm qualification gates required
+- **Status:** Accepted — WinBox parity and wterm qualification gates required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-10-29
 - **Updated:** 2026-11-03 — Shell and terminal boundaries made provider-neutral
 - **Updated:** 2026-11-03 — peer review: Ghostty WASM zero-initialization invariant and PTY flow-control contract

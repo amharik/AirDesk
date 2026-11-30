@@ -8,7 +8,7 @@ The architecture is workspace-centric: the workspace is a persistent logical env
 
 ## Status
 
-AirDesk is in active development. It builds and runs on iOS and iPadOS 17+, and the current input, desktop, terminal, and display paths are implemented. It is **not yet App Store-ready**: ADR-007 is still Proposed and the remaining Cast, external-display, performance, and distribution gates must pass first.
+AirDesk is in active development. It builds and runs on iOS and iPadOS 17+, and the current input, desktop, terminal, and display paths are implemented. It is **not yet App Store-ready**: the remaining Cast, external-display, performance, and distribution gates must pass first (ADR-007 was accepted by owner decision on 2026-11-30 with its parity and qualification gates recorded as open follow-ups).
 
 The active execution track is **research-first**: validate or reject the universal compute fabric before resuming product release sequencing. See the [universal compute fabric research plan](docs/planning/universal-compute-fabric-research.md). The prior five-release sequence is paused until that program's R6 decision; it remains documented in the [release roadmap](docs/planning/release-roadmap.md). On 2026-11-06 the user also directed foundational implementation of Android, identity, ADFP, browser-endpoint, sync/collaboration and remote-placement work; those changes remain behind their proposed ADRs and do not complete Release 2–5 qualification.
 
@@ -136,7 +136,7 @@ Remote SSH is opt-in and uses the native SSH stack, not the web shell.
 
 ## Current state and limitations
 
-- ADR-007 (WinBox + WTerm) is **Proposed**. WinBox parity, WTerm conformance, and hardware qualification gates remain.
+- ADR-007 (WinBox + WTerm) was **Accepted** by owner decision on 2026-11-30. WinBox parity, WTerm conformance, and hardware qualification gates remain open follow-ups.
 - Hardware and release gates still pending: Cast parity, external-display and safe-area behavior, 60 FPS at 1080p, signed offline install, Xcode 26 Cast SDK, and category-D parity.
 - Terminal resize currently updates `COLUMNS` and `LINES` for subsequent shell commands. A running full-screen program does not receive a true PTY resize yet; that remains blocked on an upstream Wanix/`rc` change. Rotating the device alone does not resize the floating terminal window.
 - Transcript replay restores terminal text after a reload, but the Wanix shell process still restarts. `core/airdeskd` now provides a persistent PTY, bounded sequence replay, multi-client attach and local lease checks over an additive ADFP terminal payload. A native `PersistentTerminalSession` and OSC 133 command timeline model attach-after-ack replay, gap detection and command-record handoff, but no SSH/Iroh/WebSocket transport is deployed and the model is not yet wired into the terminal controllers or web bridge. Live process resumption, physical second-device handoff and byte-exact reconnect over a deployed transport are not claimed.
