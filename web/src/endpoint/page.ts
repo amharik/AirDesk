@@ -11,8 +11,11 @@ import type { PairingSignalTransport } from '../identity/pairing-signaling';
 import {
   AdPairLiveSession,
   createBrowserIdentity,
+  createIndexedDbIdentityStorage,
   DeviceRegistry,
-  MemoryKeyStore
+  loadOrCreateBrowserIdentity,
+  MemoryKeyStore,
+  PersistentKeyStore
 } from '../identity';
 import {
   PairingJoinFlow,
@@ -32,11 +35,18 @@ import {
 
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/;
 
-const createDefaultPairingJoinSession = (): Promise<PairingJoinSession> =>
-  createBrowserIdentity({ store: new MemoryKeyStore() }).then(
-    (identity) =>
-      new AdPairLiveSession('responder', identity, { registry: new DeviceRegistry() })
-  );
+const createDefaultPairingJoinSession = async (): Promise<PairingJoinSession> => {
+  let identity;
+  try {
+    identity = await loadOrCreateBrowserIdentity({
+      store: new PersistentKeyStore(createIndexedDbIdentityStorage()),
+      allowCreate: true
+    });
+  } catch {
+    identity = await createBrowserIdentity({ store: new MemoryKeyStore() });
+  }
+  return new AdPairLiveSession('responder', identity, { registry: new DeviceRegistry() });
+};
 const MAX_AUTO_RECONNECTS = 8;
 const MAX_PACING_SAMPLES = 16;
 const DEFAULT_SURFACE_STALL_MS = 5_000;

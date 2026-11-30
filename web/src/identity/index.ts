@@ -17,3 +17,4 @@ export * from './transcript';
 export * from './pairing-webrtc';
 export * from './pairing-webrtc-session';
 export * from './pairing-signaling';
+export * from './persistent-store';

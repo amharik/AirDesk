@@ -1050,6 +1050,19 @@
       this.name = "IdentityExistsError";
     }
   };
+  var BrowserIdentityLostError = class extends Error {
+    constructor(reason) {
+      super(`browser identity lost: ${reason}`);
+      this.name = "BrowserIdentityLostError";
+      this.reason = reason;
+    }
+  };
+  var BrowserIdentityAbsentError = class extends Error {
+    constructor() {
+      super("browser identity has not been provisioned");
+      this.name = "BrowserIdentityAbsentError";
+    }
+  };
   function cloneIdentity(identity) {
     return { ...identity, publicKeySpki: new Uint8Array(identity.publicKeySpki) };
   }
@@ -1181,6 +1194,36 @@
     };
     await options.store.save(record);
     return identityFromRecord(record, subtle);
+  }
+  async function loadBrowserIdentity(options) {
+    const subtle = options.subtle ?? crypto.subtle;
+    let record;
+    try {
+      record = await options.store.load();
+    } catch (error) {
+      return {
+        state: "lost",
+        reason: error instanceof Error ? error.message : "identity-store-unreadable"
+      };
+    }
+    if (!record) {
+      return options.previouslyProvisioned ? { state: "lost", reason: "identity-missing" } : { state: "absent" };
+    }
+    try {
+      return { state: "ready", identity: await identityFromRecord(record, subtle) };
+    } catch (error) {
+      return {
+        state: "lost",
+        reason: error instanceof Error ? error.message : "identity-record-invalid"
+      };
+    }
+  }
+  async function loadOrCreateBrowserIdentity(options) {
+    const loaded = await loadBrowserIdentity(options);
+    if (loaded.state === "ready") return loaded.identity;
+    if (loaded.state === "lost") throw new BrowserIdentityLostError(loaded.reason);
+    if (!options.allowCreate) throw new BrowserIdentityAbsentError();
+    return createBrowserIdentity(options);
   }
 
   // src/identity/replay.ts
@@ -6042,6 +6085,100 @@
     }
   };
 
+  // src/identity/persistent-store.ts
+  var PersistentKeyStore = class {
+    constructor(storage) {
+      this.storage = storage;
+    }
+    async load() {
+      return this.storage.get();
+    }
+    async save(identity) {
+      await this.storage.set(identity);
+    }
+    async clear() {
+      await this.storage.delete();
+    }
+  };
+  var DEFAULT_IDENTITY_DB_NAME = "airdesk-identity";
+  var DEFAULT_IDENTITY_STORE_NAME = "identity";
+  var IDENTITY_RECORD_KEY = "browser-identity";
+  function openIdentityDatabase(factory, dbName, storeName) {
+    return new Promise((resolve, reject) => {
+      const request = factory.open(dbName);
+      request.onupgradeneeded = () => {
+        const database = request.result;
+        if (!database.objectStoreNames.contains(storeName)) {
+          database.createObjectStore(storeName);
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error("identity database failed to open"));
+      request.onblocked = () => reject(new Error("identity database is blocked"));
+    });
+  }
+  function withIdentityStore(database, storeName, mode, run) {
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction(storeName, mode);
+      const request = run(transaction.objectStore(storeName));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error ?? new Error("identity transaction aborted"));
+      transaction.onerror = () => reject(transaction.error ?? new Error("identity transaction failed"));
+    });
+  }
+  function createIndexedDbIdentityStorage(options = {}) {
+    const factory = options.factory ?? (typeof indexedDB === "undefined" ? null : indexedDB);
+    const databaseName = options.databaseName ?? DEFAULT_IDENTITY_DB_NAME;
+    const storeName = options.storeName ?? DEFAULT_IDENTITY_STORE_NAME;
+    const unavailable = Promise.reject(
+      new Error("indexeddb is unavailable for identity persistence")
+    );
+    void unavailable.catch(() => {
+    });
+    const withDatabase = async (run) => {
+      if (!factory) throw new Error("indexeddb is unavailable for identity persistence");
+      const database = await openIdentityDatabase(factory, databaseName, storeName);
+      try {
+        return await run(database);
+      } finally {
+        database.close();
+      }
+    };
+    return {
+      async get() {
+        return withDatabase(async (database) => {
+          const record = await withIdentityStore(
+            database,
+            storeName,
+            "readonly",
+            (store) => store.get(IDENTITY_RECORD_KEY)
+          );
+          return record ?? null;
+        });
+      },
+      async set(record) {
+        await withDatabase(async (database) => {
+          await withIdentityStore(
+            database,
+            storeName,
+            "readwrite",
+            (store) => store.put(record, IDENTITY_RECORD_KEY)
+          );
+        });
+      },
+      async delete() {
+        await withDatabase(async (database) => {
+          await withIdentityStore(
+            database,
+            storeName,
+            "readwrite",
+            (store) => store.delete(IDENTITY_RECORD_KEY)
+          );
+        });
+      }
+    };
+  }
+
   // src/endpoint/pairing-join.ts
   var utf82 = new TextEncoder();
   var utf16 = new TextDecoder();
@@ -6269,9 +6406,18 @@
 
   // src/endpoint/page.ts
   var ID_PATTERN2 = /^[A-Za-z0-9._:-]{1,256}$/;
-  var createDefaultPairingJoinSession = () => createBrowserIdentity({ store: new MemoryKeyStore() }).then(
-    (identity) => new AdPairLiveSession("responder", identity, { registry: new DeviceRegistry() })
-  );
+  var createDefaultPairingJoinSession = async () => {
+    let identity;
+    try {
+      identity = await loadOrCreateBrowserIdentity({
+        store: new PersistentKeyStore(createIndexedDbIdentityStorage()),
+        allowCreate: true
+      });
+    } catch {
+      identity = await createBrowserIdentity({ store: new MemoryKeyStore() });
+    }
+    return new AdPairLiveSession("responder", identity, { registry: new DeviceRegistry() });
+  };
   var MAX_AUTO_RECONNECTS = 8;
   var MAX_PACING_SAMPLES = 16;
   var DEFAULT_SURFACE_STALL_MS = 5e3;
