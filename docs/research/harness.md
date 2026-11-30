@@ -31,6 +31,8 @@ research/
     iroh-relay-fallback.json
     ssh-reattach-baseline.json
     ssh-termination-baseline.json
+    unkernel-baseline.json
+    unkernel-distro-baseline.json
     state.json
     remote-placement.json
     remote-window.json
@@ -38,6 +40,10 @@ research/
     Cargo.toml
     Cargo.lock
     src/main.rs
+  unkernel-probe/
+    package.json
+    package-lock.json
+    probe.mjs
 scripts/
   research/
     run-transport.sh

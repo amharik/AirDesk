@@ -385,6 +385,16 @@
           }
         });
       }
+      const header = instance.dom.querySelector(".wb-header");
+      header?.addEventListener("dblclick", (event) => {
+        if (event.target instanceof Element && event.target.closest("[data-window-action]")) return;
+        event.preventDefault();
+        if (instance.max) {
+          handle.restore();
+        } else {
+          handle.maximize();
+        }
+      });
     }
     bringToFront(id) {
       this.placeInFocusStack(id);
