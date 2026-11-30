@@ -1,0 +1,46 @@
+# Critical user journeys — UX analysis
+
+- **Status:** Active analysis — improvements land behind tests; nothing here claims hardware qualification
+- **Date:** 2026-11-30
+- **Scope:** Map the product's critical user journeys (CUJs), identify friction from code evidence, and sequence usability improvements that do not sacrifice performance
+- **Related:** `docs/product/product-principles.md`, `docs/product/product-vision.md`, `docs/planning/100x-masterplan-execution.md` (Phase 4 UX lane), `milestones.md`
+
+## 1. CUJ inventory and current state
+
+| ID | Journey | Path in code | Current state | Top friction |
+| --- | --- | --- | --- | --- |
+| CUJ-1 | First run to a working desktop | Launch → onboarding route recommendation (`AirDesk/Features/Onboarding`) → runtime connect → boot screen (`index.html#boot`) → auto-opened Finder/Terminal/Welcome (`desktop.js:openInitialWindows`) | Working; one-tap path complete (P4-06) | Gesture tutorial lives inside a Notes window; nothing surfaces it again after dismissal |
+| CUJ-2 | Control the desktop from touch | Pointer ballistics + one-euro filter (`AirDesk/Input`, `protocol/fixtures/input/one-euro-v1.json`), keyboard deck, long-press drag | Working; filter on by default (P4-01/02) | Rotate/resize does not resize the floating terminal window; no true PTY `SIGWINCH` (known upstream limitation) |
+| CUJ-3 | Real terminal work | WTerm + `@wterm/ghostty`, OSC 133 semantic blocks, remote SSH opt-in (P4-07/08/09) | Working, default | Live process resumption is built (`core/airdeskd`, `PersistentTerminalSession`) but **not wired into terminal controllers**; app kill still restarts the shell |
+| CUJ-4 | Present the workspace | AirPlay/external display scenes, phone preview, Cast development receiver, continuity pill (P4-04) | Implemented; hardware gates pending (P5-07/09) | Cast and external-display parity unverified on hardware |
+| CUJ-5 | Present in a browser | Browser endpoint loopback page (`web/src/endpoint`) | Working, view-only | 1 Hz JPEG stream feels frozen during stalls — **liveliness badge shipped 2026-11-30**; reconnect attempts were invisible and auto-reconnect gave up silently — **attempt/stop reporting shipped 2026-11-30** |
+| CUJ-6 | Pair a second device | QR/PIN → SAS → pending-until-SAS trust → sync activation | Working over Iroh `.pairing` | Sync activation still requires manual action on both peers after SAS (milestones "Next" list); browser pairing lacks a deployed signaling transport |
+| CUJ-7 | Recover a session | Truthful restore report (UX-01), workspace host handoff/degraded mode, continuity pill | Working for layout/state | Live process resume and second-device handoff remain model-only (P5-04/P5-05) |
+
+## 2. Improvement principles applied
+
+- **Truthful status beats optimistic status.** A display that might be stale must say so (done: surface liveliness badge); a reconnect loop must report attempts and must say when it stopped (done: attempt counter + "stopped after 8 attempts" guidance).
+- **Guidance at the point of failure, not in documentation.** Failure states now name the next action (check host, use Reconnect) instead of only an error code.
+- **No performance sacrifice.** The liveliness timer is a single interval re-reading an in-memory snapshot and updating one text node; the reconnect display adds no transport probes; the one-euro filter and transform-only window movement paths are untouched.
+
+## 3. Shipped in this cycle
+
+1. Surface liveliness badge on the browser presentation page: frame count, last-frame age, explicit `Stalled` state after a configurable quiet period, waiting state before the first frame, hidden when disconnected (injectable clock/poll for deterministic tests).
+2. Reconnect truthfulness on the same page: `Reconnecting (attempt N of 8)` while retrying and an explicit `Auto-reconnect stopped after 8 attempts` state with recovery guidance; manual Reconnect restarts the automatic loop.
+3. CI: `ios.yml` now also runs the `AirDeskUITests` flow suite on iPhone and iPad simulator destinations and triggers on `core/**` and `protocol/**` changes; `android.yml` and `desktop-shell.yml` trigger on `protocol/fixtures/**` (the DeviceAgent and input contracts drive their suites); every workflow gained `workflow_dispatch`.
+
+## 4. Sequenced next (not yet implemented — no claims)
+
+| Priority | Improvement | CUJ | Where | Gated by |
+| --- | --- | --- | --- | --- |
+| 1 | Wire `PersistentTerminalSession` + `airdeskd` replay into the terminal controllers and web bridge so a killed app resumes the live shell | CUJ-3, CUJ-7 | `AirDesk/Web/TerminalBridge.swift`, `AirDesk/Remote/**`, `web/src/terminal/**` | Transport deployment (P5-04) |
+| 2 | Auto-activate workspace sync after SAS on both peers (drop the manual Settings step) | CUJ-6 | `AirDesk/Identity/PairingLiveSession.swift`, `web/src/identity/session-keys.ts` | P1-02 follow-up; automatic transport-key distribution |
+| 3 | Re-surface the gesture tutorial from the Welcome note as a first-launch overlay with an explicit "show again" entry in Help | CUJ-1 | `desktop.js`, `apps.js`, native welcome routing | None; vanilla shell change needs UI-test coverage first |
+| 4 | Terminal window resize on device rotation bridged into the floating window and PTY | CUJ-2 | `AirDesk/Web/TerminalBridge.swift` | Upstream Wanix/`rc` change; unkernel ADR-029 trial is the alternative path |
+| 5 | Frame pacing and dropped-frame diagnostics for the 1 Hz browser JPEG stream while the video pipeline (P5-02/03) lands | CUJ-5 | `web/src/endpoint/page.ts`, Swift host service | P5-02/03 encoder/decoder paths |
+
+## 5. Verification status
+
+- Web full check: typecheck, lint, 327 tests across 50 files, committed-bundle freshness and license policy pass (8 endpoint-page tests include the four new liveliness/reconnect cases).
+- iOS UI flows are exercised by the new `ios.yml` `uitests` job on iPhone and iPad simulators; real-SSH cases self-skip without credentials, as designed.
+- No physical-device, Cast, AirPlay or live-network claim is made by this document.

@@ -612,6 +612,8 @@
   var MAX_AUTO_RECONNECTS = 8;
   var DEFAULT_SURFACE_STALL_MS = 5e3;
   var DEFAULT_SURFACE_POLL_MS = 1e3;
+  var DEFAULT_RECONNECT_BASE_MS = 500;
+  var DEFAULT_RECONNECT_MAX_MS = 5e3;
   function identifier(value, name) {
     if (!value || !ID_PATTERN2.test(value)) {
       throw new BrowserEndpointError("invalid-state", `invalid ${name}`);
@@ -686,6 +688,11 @@
     const now = options.now ?? (() => performance.now());
     const stallAfterMs = Math.max(1, options.stallAfterMs ?? DEFAULT_SURFACE_STALL_MS);
     const surfacePollMs = Math.max(1, options.surfacePollMs ?? DEFAULT_SURFACE_POLL_MS);
+    const reconnectBaseDelayMs = Math.max(1, options.reconnectBaseDelayMs ?? DEFAULT_RECONNECT_BASE_MS);
+    const reconnectMaxDelayMs = Math.max(
+      reconnectBaseDelayMs,
+      options.reconnectMaxDelayMs ?? DEFAULT_RECONNECT_MAX_MS
+    );
     let disposed = false;
     let reconnectTimer = null;
     let reconnectAttempts = 0;
@@ -731,7 +738,7 @@
       const snapshot = client.snapshot();
       if (snapshot.status !== "connected" && surfaceRevision >= 0) clearSurface();
       status.textContent = statusLabel(snapshot.status);
-      detail.textContent = snapshot.status === "connected" ? surfaceRevision >= 0 ? "Workspace surface live. This display is view-only." : "Display registered. Waiting for workspace surface frames." : snapshot.status === "registering" ? "Waiting for the loopback host to confirm this display session." : snapshot.status === "connecting" ? "Dialing the loopback host." : "The display session is not connected.";
+      detail.textContent = detailText(snapshot.status);
       error.textContent = snapshot.lastError ? `${snapshot.lastError.code}: ${snapshot.lastError.message}` : "";
       reconnect.disabled = snapshot.status === "connecting" || snapshot.status === "registering" || snapshot.status === "connected";
       workspace.textContent = snapshot.workspaceId;
@@ -739,10 +746,29 @@
       endpoint.textContent = config.endpoint;
       indicator.dataset.status = snapshot.status;
     };
+    const detailText = (statusValue) => {
+      if (statusValue === "connected") {
+        return surfaceRevision >= 0 ? "Workspace surface live. This display is view-only." : "Display registered. Waiting for workspace surface frames.";
+      }
+      if (statusValue === "registering") {
+        return "Waiting for the loopback host to confirm this display session.";
+      }
+      if (statusValue === "connecting") {
+        return reconnectAttempts > 0 ? `Reconnecting (attempt ${reconnectAttempts} of ${MAX_AUTO_RECONNECTS})\u2026` : "Dialing the loopback host.";
+      }
+      if (reconnectAttempts >= MAX_AUTO_RECONNECTS) {
+        return `Auto-reconnect stopped after ${MAX_AUTO_RECONNECTS} attempts. Check that the AirDesk host is running, then use Reconnect.`;
+      }
+      if (reconnectAttempts > 0) {
+        return `The display session is not connected. Reconnecting (attempt ${reconnectAttempts} of ${MAX_AUTO_RECONNECTS})\u2026`;
+      }
+      return "The display session is not connected.";
+    };
     const scheduleReconnect = () => {
       if (disposed || reconnectTimer !== null || reconnectAttempts >= MAX_AUTO_RECONNECTS) return;
-      const delay = Math.min(5e3, 500 * 2 ** reconnectAttempts);
+      const delay = Math.min(reconnectMaxDelayMs, reconnectBaseDelayMs * 2 ** reconnectAttempts);
       reconnectAttempts += 1;
+      update();
       reconnectTimer = window2.setTimeout(() => {
         reconnectTimer = null;
         if (disposed) return;

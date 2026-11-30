@@ -261,6 +261,80 @@ describe('browser endpoint presentation page', () => {
     expect(badge.textContent).toContain('Live — 1 frame');
   });
 
+  it('reports auto-reconnect attempts while reconnecting', async () => {
+    const dom = new JSDOM(PAGE_HTML, { url: PAGE_URL, pretendToBeVisual: true });
+    const transport = new FakeTransport();
+    const controller = startEndpointPage(dom.window as unknown as Window, transport, {
+      reconnectBaseDelayMs: 20,
+      reconnectMaxDelayMs: 20
+    });
+    openPages.push(controller);
+    await settle();
+
+    transport.latest().emitMessage({
+      type: 'display.registered',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1'
+    });
+    await settle();
+
+    const document = dom.window.document;
+    transport.latest().emitClose();
+    await settle();
+
+    expect(document.getElementById('endpoint-detail')?.textContent).toContain(
+      'Reconnecting (attempt 1 of 8)'
+    );
+
+    await new Promise((resolveTimer) => setTimeout(resolveTimer, 80));
+    expect(transport.requests).toHaveLength(2);
+    transport.latest().emitMessage({
+      type: 'display.registered',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1'
+    });
+    await settle();
+    expect(document.getElementById('endpoint-status')?.textContent).toBe('Connected');
+    expect(document.getElementById('endpoint-detail')?.textContent).toContain(
+      'Display registered. Waiting for workspace surface frames.'
+    );
+  });
+
+  it('reports when auto-reconnect gives up and manual retry restarts it', async () => {
+    const dom = new JSDOM(PAGE_HTML, { url: PAGE_URL, pretendToBeVisual: true });
+    let calls = 0;
+    const state: { connection: FakeConnection | null } = { connection: null };
+    const transport: ControlTransport = {
+      async connect() {
+        calls += 1;
+        if (calls === 1) {
+          state.connection = new FakeConnection();
+          return state.connection;
+        }
+        throw new Error('host is down');
+      }
+    };
+    const controller = startEndpointPage(dom.window as unknown as Window, transport, {
+      reconnectBaseDelayMs: 20,
+      reconnectMaxDelayMs: 20
+    });
+    openPages.push(controller);
+    await settle();
+
+    const document = dom.window.document;
+    state.connection?.emitClose();
+
+    await new Promise((resolveTimer) => setTimeout(resolveTimer, 600));
+    expect(document.getElementById('endpoint-detail')?.textContent).toContain(
+      'Auto-reconnect stopped after 8 attempts'
+    );
+
+    document.getElementById('endpoint-reconnect')?.click();
+    await new Promise((resolveTimer) => setTimeout(resolveTimer, 60));
+    expect(calls).toBeGreaterThanOrEqual(10);
+    expect(document.getElementById('endpoint-detail')?.textContent).toContain('Reconnecting');
+  });
+
   it('registers, reports status and reconnects the same display session', async () => {
     const { dom, transport } = makePage();
     await settle();

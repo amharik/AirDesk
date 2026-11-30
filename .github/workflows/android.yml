@@ -1,11 +1,13 @@
 name: Android
 
 on:
+  workflow_dispatch:
   push:
     paths:
       - "android/**"
       - "core/airdesk-ffi/**"
       - "protocol/airdesk.fbs"
+      - "protocol/fixtures/**"
       - "protocol/generated/kotlin/**"
       - "scripts/build-core-android.sh"
       - ".github/workflows/android.yml"
@@ -14,6 +16,7 @@ on:
       - "android/**"
       - "core/airdesk-ffi/**"
       - "protocol/airdesk.fbs"
+      - "protocol/fixtures/**"
       - "protocol/generated/kotlin/**"
       - "scripts/build-core-android.sh"
       - ".github/workflows/android.yml"

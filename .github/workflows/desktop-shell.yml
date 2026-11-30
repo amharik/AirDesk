@@ -1,15 +1,18 @@
 name: DesktopShell
 
 on:
+  workflow_dispatch:
   push:
     paths:
       - "web/**"
       - "AirDesk/Resources/DesktopShell/**"
+      - "protocol/fixtures/**"
       - ".github/workflows/desktop-shell.yml"
   pull_request:
     paths:
       - "web/**"
       - "AirDesk/Resources/DesktopShell/**"
+      - "protocol/fixtures/**"
       - ".github/workflows/desktop-shell.yml"
 
 jobs:
