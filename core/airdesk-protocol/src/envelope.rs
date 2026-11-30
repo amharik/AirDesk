@@ -64,7 +64,9 @@ pub mod serde_control_type {
         serializer.serialize_u8(value.0)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ControlType, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<ControlType, D::Error> {
         Ok(ControlType(u8::deserialize(deserializer)?))
     }
 }

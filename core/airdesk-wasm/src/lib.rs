@@ -42,9 +42,7 @@ pub fn core_adfp_encode(envelope_json: &str, now_epoch_millis: u64) -> Result<Ve
     let envelope: AdfpEnvelope = serde_json::from_str(envelope_json)
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
     let encoded = match envelope.payload {
-        AdfpPayload::Input(event) => {
-            encode_input(&event, &envelope.header, now_epoch_millis)
-        }
+        AdfpPayload::Input(event) => encode_input(&event, &envelope.header, now_epoch_millis),
         AdfpPayload::Control(message) => {
             encode_control(&message, &envelope.header, now_epoch_millis)
         }
@@ -56,8 +54,8 @@ pub fn core_adfp_encode(envelope_json: &str, now_epoch_millis: u64) -> Result<Ve
 /// Decode FlatBuffers ADFP envelope bytes into the shared fixture JSON schema.
 #[wasm_bindgen]
 pub fn core_adfp_decode(data: Vec<u8>, now_epoch_millis: u64) -> Result<String, JsValue> {
-    let envelope = decode(&data, now_epoch_millis)
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let envelope =
+        decode(&data, now_epoch_millis).map_err(|error| JsValue::from_str(&error.to_string()))?;
     serde_json::to_string(&envelope).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
@@ -116,7 +114,8 @@ mod tests {
     }
 
     #[test]
-    fn sync_export_merges_platform_snapshots() {        let local = r#"{"workspaceId":"ws-1","hostEpoch":3,"workspaceSeq":4,"revision":4,"fields":{"layout.geometry":{"value":{"x":1},"revision":4,"deviceId":"dev-a"}},"metadata":[{"path":"layout.geometry","merge":"lww","sinceSchemaVersion":1}]}"#;
+    fn sync_export_merges_platform_snapshots() {
+        let local = r#"{"workspaceId":"ws-1","hostEpoch":3,"workspaceSeq":4,"revision":4,"fields":{"layout.geometry":{"value":{"x":1},"revision":4,"deviceId":"dev-a"}},"metadata":[{"path":"layout.geometry","merge":"lww","sinceSchemaVersion":1}]}"#;
         let remote = r#"{"workspaceId":"ws-1","hostEpoch":3,"workspaceSeq":6,"revision":7,"fields":{"layout.geometry":{"value":{"x":2},"revision":4,"deviceId":"dev-b"}},"metadata":[{"path":"layout.geometry","merge":"lww","sinceSchemaVersion":1}]}"#;
 
         let merged = core_sync_merge_snapshots(local, remote).unwrap();
