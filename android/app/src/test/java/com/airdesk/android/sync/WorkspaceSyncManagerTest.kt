@@ -83,9 +83,10 @@ class WorkspaceSyncManagerTest {
         manager: WorkspaceSyncManager,
         connection: FabricConnection,
         senderDeviceId: String = "ad-device:a",
+        key: ByteArray = ByteArray(32) { it.toByte() },
     ): WorkspaceSyncCoordinator = manager.attach(
         workspaceId = "ws-1",
-        key = ByteArray(32) { it.toByte() },
+        key = key,
         senderDeviceId = senderDeviceId,
         hostEpoch = 3,
         connection = connection,
@@ -160,7 +161,7 @@ class WorkspaceSyncManagerTest {
 
         val connection = LiveFabricConnection()
         val manager = WorkspaceSyncManager(coreCutover(), FakeKeyValueStore(), CoroutineScope(Dispatchers.Unconfined))
-        attachCoordinator(manager, connection, senderDeviceId = "ad-device:receiver")
+        attachCoordinator(manager, connection, senderDeviceId = "ad-device:receiver", key = key)
 
         val received = ArrayDeque<WorkspaceSyncReceiveResult?>()
         manager.onReceive = { _, result -> received.addLast(result) }
