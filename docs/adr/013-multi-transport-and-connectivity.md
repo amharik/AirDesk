@@ -1,6 +1,6 @@
 # ADR-013: Multi-transport architecture and connectivity negotiation
 
-- **Status:** Proposed — benchmark and qualification gates required
+- **Status:** Accepted — benchmark and qualification gates required (owner promotion 2026-11-30; outstanding gates remain tracked as open follow-ups)
 - **Date:** 2026-11-03
 - **Updated:** 2026-11-03 — control, data, media and presentation separated
 - **Updated:** 2026-11-03 — research update: WebTransport Baseline 2026, transport evolution negotiation, SAB fallback
