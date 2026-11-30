@@ -429,10 +429,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val transport = irohTransport ?: return
         runCatching {
             transport.confirmShortAuthenticationString(irohVerificationCode)
-        }.onSuccess {
-            irohStatus = "Direct pairing complete"
-            irohStatusIsError = false
-            refreshPeers()
+        }.onSuccess { keys ->
+            runCatching {
+                container.workspaceSyncBootstrap.storePairingSyncKey(keys.transport.bytes)
+            }.onSuccess {
+                irohStatus = "Direct pairing complete"
+                irohStatusIsError = false
+                refreshPeers()
+            }.onFailure { reportIrohError(it) }
         }.onFailure { reportIrohError(it) }
     }
 

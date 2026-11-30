@@ -61,4 +61,11 @@ class AppContainer(context: Context) {
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         )
     }
+
+    val workspaceSyncBootstrap: WorkspaceSyncBootstrap by lazy {
+        WorkspaceSyncBootstrap(
+            manager = workspaceSync,
+            keyStore = WorkspaceSyncKeyStore(keyValueStore),
+        )
+    }
 }
