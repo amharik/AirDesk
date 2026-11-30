@@ -106,7 +106,7 @@ To build and test on a simulator without signing:
 Override the default simulator with an Xcode destination:
 
 ```bash
-AIRDESK_DESTINATION='platform=iOS Simulator,name=iPad Pro (11-inch) (3rd generation)' ./scripts/ci-ios.sh
+AIRDESK_DESTINATION='platform=iOS Simulator,name=iPad Pro 11-inch (M4)' ./scripts/ci-ios.sh
 ```
 
 ## Using AirDesk

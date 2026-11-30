@@ -64,7 +64,7 @@ jobs:
           - name: iphone
             destination: "platform=iOS Simulator,name=iPhone 16 Pro,OS=latest"
           - name: ipad
-            destination: "platform=iOS Simulator,name=iPad Pro (11-inch) (3rd generation),OS=latest"
+            destination: "platform=iOS Simulator,name=iPad Pro 11-inch (M4),OS=latest"
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
