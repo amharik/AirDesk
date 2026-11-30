@@ -1639,6 +1639,14 @@
       }
     });
 
+    document.addEventListener('dblclick', function (event) {
+      var titlebar = event.target.closest('.window .titlebar');
+      if (!titlebar) return;
+      if (event.target.closest('[data-window-action]') || event.target.closest('.titlebar-actions')) return;
+      var titleWin = state.windows.find(function (entryWin) { return entryWin.el === titlebar.closest('.window'); });
+      if (titleWin && !titleWin.managerHandle) toggleMaximize(titleWin);
+    });
+
     $$('.titlebar').forEach(function (bar) {
       bar.addEventListener('dblclick', function () { /* delegated below */ });
     });
