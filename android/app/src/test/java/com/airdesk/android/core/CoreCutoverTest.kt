@@ -16,9 +16,11 @@ class CoreCutoverTest {
     }
 
     @Test
-    fun defaultsToNativeWithoutFallback() {
+    fun defaultsReviewGatedFeaturesToNativeWithoutFallback() {
         val store = CoreCutoverStore(MemoryStore())
-        store.snapshot().forEach { selection ->
+        for (feature in listOf(CoreFeature.MOVEMENT, CoreFeature.PAIRING)) {
+            val selection = store.get(feature)
+            assertEquals(CoreFeaturePath.NATIVE, selection.requested)
             assertEquals(CoreFeaturePath.NATIVE, selection.active)
             assertEquals(CoreFallbackReason.NONE, selection.reason)
             assertFalse(selection.isFallback)
