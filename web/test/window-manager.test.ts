@@ -158,6 +158,28 @@ describe('WinBox window manager', () => {
     expect(handle.element.isConnected).toBe(false);
   });
 
+  it('zooms and restores the window when the title bar is double-clicked', () => {
+    const { manager } = createManager();
+    const handle = openTerminal(manager);
+    const title = handle.element.querySelector<HTMLElement>('.wb-drag')!;
+
+    title.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }));
+    expect(handle.element.classList.contains('max')).toBe(true);
+
+    title.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }));
+    expect(handle.element.classList.contains('max')).toBe(false);
+  });
+
+  it('ignores double-clicks on traffic-light buttons', () => {
+    const { manager } = createManager();
+    const handle = openTerminal(manager);
+    const closeButton = handle.element.querySelector<HTMLElement>('[data-window-action="close"]')!;
+
+    closeButton.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }));
+    expect(handle.element.classList.contains('max')).toBe(false);
+    expect(handle.closed).toBe(false);
+  });
+
   it('moves windows with transform offsets while WinBox keeps mechanics state', () => {
     const { manager } = createManager();
     const handle = openTerminal(manager);

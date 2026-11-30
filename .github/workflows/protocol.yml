@@ -1,6 +1,7 @@
 name: Protocol
 
 on:
+  workflow_dispatch:
   push:
     paths:
       - "protocol/**"

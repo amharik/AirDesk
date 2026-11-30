@@ -1,0 +1,13 @@
+{
+  "name": "airdesk-unkernel-probe",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "RF-05/S6 research probe: boot the unkernel wasm Linux kernel and measure boot, exec and syscall-loop behavior. Research-only under ADR-003 Spike status; not a product dependency.",
+  "scripts": {
+    "probe": "node probe.mjs"
+  },
+  "dependencies": {
+    "unkernel": "0.3.0-261130-3ef745b"
+  }
+}
