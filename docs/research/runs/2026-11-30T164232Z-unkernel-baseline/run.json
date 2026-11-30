@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "run_id": "2026-11-30T164232Z-unkernel-baseline",
+  "date": "2026-11-30T16:42:33.851Z",
+  "scenario": "S6",
+  "scenario_name": "unkernel-baseline",
+  "candidate": "unkernel-linux-abi",
+  "evidence_scope": "portable-tier-baseline",
+  "build": "0.3.0-261130-3ef745b",
+  "commit": "62b8a94f2418",
+  "dirty": false,
+  "decision": "trial",
+  "samples": 20,
+  "environment": {
+    "runtime": "node v24.22.3",
+    "jspi": true,
+    "jspi_flagged": false,
+    "platform": "linux x64",
+    "host_model": "Linux",
+    "cpu": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.30GHz",
+    "cpu_count": 5,
+    "memory_bytes": 6359326720,
+    "network": "none",
+    "distro": "base-shell (no distro image, no disk)"
+  },
+  "metrics": {
+    "boot_first_output_ms": 110.937,
+    "exec_rtt_ms": {
+      "min": 1.333,
+      "p50": 1.674,
+      "p95": 2.556,
+      "p99": 4.784,
+      "max": 4.784
+    },
+    "busybox_loop_ms": 541.228,
+    "busybox_loop_iterations": 10000,
+    "guest_memory_bytes": null
+  },
+  "diagnostics": {
+    "kernel_release": "Linux unkernel 7.3.4+ #603f80190af8 Mon Nov 30 11:42:45 UTC 2026 aarch64 Linux",
+    "kernel_stats_keys": [
+      "block",
+      "bluetooth",
+      "camera",
+      "compileMs",
+      "cpus",
+      "display",
+      "evdev",
+      "gpu",
+      "idles",
+      "jit",
+      "jitCpus",
+      "kwemu",
+      "kwemuCpus",
+      "net",
+      "serial",
+      "shm",
+      "sound",
+      "soundIn",
+      "switches",
+      "uptimeMs",
+      "usb",
+      "vsock",
+      "yields"
+    ]
+  },
+  "license_notes": "unkernel SDK is MIT; the kernel module is Linux (GPL-2.0). Research-only pinned dependency outside the product graph (research/unkernel-probe); App Store bundling is not evaluated.",
+  "observations": "Research measurement under ADR-003 Spike status; RF-05/S6 portable-tier candidate. Base shell without a distro image and without networking; no product adoption claim and no Wanix replacement claim.",
+  "failures": [],
+  "pass": true
+}

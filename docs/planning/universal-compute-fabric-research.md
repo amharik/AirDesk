@@ -63,7 +63,7 @@ The research program must not pretend these assets are complete. It also must no
 | Q3 | Can workloads execute on remote providers while workspace identity and observed-state truthfulness survive? | Remote Wanix/SSH providers fit the existing provider contract; explicit placement is sufficient | Placement matrix, capability leases, provider loss, reconnect, quota enforcement | Remote placement is deferred if failure cannot be made visible and recoverable without rewriting desired state |
 | Q4 | Can live or suspended work move between devices? | Cooperative checkpoints are feasible; transparent process migration is not required for the first fabric | State capture, restore fidelity, time-to-resume, provider differences, security | Transparent migration is rejected if it requires unsafe host access or cannot report fidelity honestly |
 | Q5 | Can remote application windows behave like local windows? | Xpra-style persistent reattach is the safest Linux path; IronRDP RAIL is a Windows path; macOS needs a separate host agent | Latency, input starvation, reconnect, window identity, GPL/distribution boundary | A remote-windowing backend is held if it cannot preserve window identity or stay outside the client’s copyleft boundary |
-| Q6 | Can cross-ISA or legacy workloads run in the portable tier? | v86 is the existing fallback; elfconv and CheerpX are research candidates, not commitments | Startup, throughput, memory, fidelity, license, App Store viability | Cross-ISA execution is rejected if licensing, binary size or performance makes it a product liability |
+| Q6 | Can cross-ISA or legacy workloads run in the portable tier? | v86 is the existing fallback; elfconv, CheerpX and the unkernel wasm Linux kernel are research candidates, not commitments | Startup, throughput, memory, fidelity, license, App Store viability | Cross-ISA execution is rejected if licensing, binary size or performance makes it a product liability |
 | Q7 | Can agents be supervised without making `WebMCP` or a browser API a dependency? | Terminal/PTY observation and explicit approval are sufficient for the fabric baseline | Approval flow, audit, prompt injection boundaries, background behavior | WebMCP is deferred if it is unsupported, unsafe or unnecessary for the tested scenarios |
 | Q8 | Can a browser endpoint present the fabric without becoming authority? | Loopback host agent plus ADFP is viable; browser storage remains evictable | Pairing, COOP/COEP, reconnect, capability denial, origin policy | Browser hosting stays local-only if origin, asset or threat-model gates fail |
 
@@ -160,6 +160,7 @@ Experiments:
 - cooperative application checkpoint and restore through the existing lifecycle;
 - WALI/MVVM-style snapshot experiments, if licensable and testable;
 - v86 baseline for legacy x86;
+- unkernel (wasm Linux kernel + emulated aarch64 user space) measured against S6; see `docs/research/unkernel-evaluation-2026-11-30.md` and ADR-029;
 - elfconv and CheerpX feasibility, licensing and App Store review;
 - restore fidelity reporting and failed-restore behavior.
 

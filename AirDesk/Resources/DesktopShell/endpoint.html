@@ -127,6 +127,22 @@
       object-fit: contain;
     }
     .surface[hidden] { display: none; }
+    .surface-state {
+      display: inline-block;
+      margin: -12px 0 20px;
+      padding: 5px 11px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    .surface-state[data-stale="true"] {
+      border-color: rgba(240, 180, 111, 0.45);
+      color: var(--warn);
+    }
+    .surface-state[hidden] { display: none; }
     dl {
       display: grid;
       grid-template-columns: 120px minmax(0, 1fr);
@@ -209,6 +225,7 @@
     <p class="error" id="endpoint-error" role="alert"></p>
 
     <img class="surface" id="endpoint-surface" alt="AirDesk workspace surface" hidden>
+    <p class="surface-state" id="endpoint-surface-state" aria-live="polite" hidden></p>
 
     <dl>
       <dt>Workspace</dt>

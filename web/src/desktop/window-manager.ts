@@ -433,6 +433,17 @@ export class WinBoxWindowManager {
         }
       });
     }
+
+    const header = instance.dom.querySelector<HTMLElement>('.wb-header');
+    header?.addEventListener('dblclick', (event) => {
+      if (event.target instanceof Element && event.target.closest('[data-window-action]')) return;
+      event.preventDefault();
+      if (instance.max) {
+        handle.restore();
+      } else {
+        handle.maximize();
+      }
+    });
   }
 
   private bringToFront(id: string): void {

@@ -15,6 +15,8 @@ protocol/rust/target/
 
 research/iroh-probe/target/
 
+research/unkernel-probe/node_modules/
+
 core/airdeskd/target/
 
 core/target/
