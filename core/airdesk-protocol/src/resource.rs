@@ -309,12 +309,59 @@ pub fn decode_read_result(data: &[u8]) -> Result<ReadResult, ResourceError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
-    const REQUEST_HEX: &str = "140000000000000000000a000e000d00080004000a0000007400000018000000001112002000140010000c00080000000000040012000000200000001800000008000000070000002a0000000000000000000000020000001800000004000000090000006e6f7465732e74787400000009000000646f63756d656e7473000000";
-    const RESULT_HEX: &str = "140000000000000000000a000e000d00080004000a0000007500000018000000001212002a001c0000000c0000000800000004001200000034000000740000000000000003000000b168de3a000000002a000000000000000000000000000e003400240020001400100004000e0000007b68e5cf8b0100000000000024000000190000000000000000000000a48100000000000003000000b168de3a00000000090000006e6f7465732e7478740000001900000068656c6c6f2066726f6d20636f6d706f756e6420726561640a000000";
-    const BLOB_RESULT_HEX: &str = "1000000000000a0010000f00080004000a0000007500000018000000000000121000260018000000080000000000040010000000300000000000000004000000b268de3a000000002b000000000000000000000000000e0018000000000014000c0004000e000000c08feecf8b01000000000200000000000400000020000000af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
-    const READ_BLOB_HEX: &str = "140000000000000000000a0010000f00080004000a0000006b000000100000000000000808000a0000000400080000001400000000000e0018000000000014000c0004000e000000c08feecf8b01000000000200000000000400000020000000af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
-    const READ_SMALL_HEX: &str = "1000000000000a000e000d00080004000a0000006b0000000c000000000806000800040006000000040000000d000000736d616c6c207061796c6f6164000000";
+    fn compound_fixture() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../protocol/fixtures/resource-compound/walk-open-read-clunk-v1.json"
+        ))
+        .expect("shared resource compound fixture")
+    }
+
+    fn blob_fixture() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../protocol/fixtures/resource-blob/blake3-handle-v1.json"
+        ))
+        .expect("shared resource blob fixture")
+    }
+
+    fn fixture_u64(value: &Value) -> u64 {
+        if let Some(text) = value.as_str() {
+            return text.parse().expect("fixture integer");
+        }
+        value.as_u64().expect("fixture integer")
+    }
+
+    fn fixture_hex(value: &Value, key: &str) -> Vec<u8> {
+        let hex = value[key].as_str().expect("fixture hex");
+        (0..hex.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn blob_expectation(value: &Value) -> BlobHandleData {
+        BlobHandleData {
+            version: value["version"].as_u64().expect("blob version") as u32,
+            algorithm: match value["algorithm"].as_str().expect("blob algorithm") {
+                "blake3" => BlobAlgorithm::blake3.0,
+                other => panic!("unsupported fixture blob algorithm {other}"),
+            },
+            digest: {
+                let digest_hex = value["digestHex"].as_str().expect("digestHex");
+                (0..digest_hex.len())
+                    .step_by(2)
+                    .map(|index| u8::from_str_radix(&digest_hex[index..index + 2], 16).unwrap())
+                    .collect()
+            },
+            length: value["length"].as_str().expect("length").parse().unwrap(),
+            expires_at: value["expiresAt"]
+                .as_str()
+                .expect("expiresAt")
+                .parse()
+                .unwrap(),
+        }
+    }
 
     fn hex(value: &str) -> Vec<u8> {
         (0..value.len())
@@ -325,57 +372,108 @@ mod tests {
 
     #[test]
     fn compound_request_fixture_decodes() {
-        let request = decode_compound_request(&hex(REQUEST_HEX)).unwrap();
-        assert_eq!(request.request_id, 42);
-        assert_eq!(request.fid, 7);
-        assert_eq!(request.new_fid, 8);
-        assert_eq!(request.wnames, vec!["documents", "notes.txt"]);
+        let fixture = compound_fixture();
+        let request = decode_compound_request(&fixture_hex(&fixture["request"], "hex")).unwrap();
+        assert_eq!(
+            request.request_id,
+            fixture_u64(&fixture["request"]["requestId"])
+        );
+        assert_eq!(request.fid, fixture_u64(&fixture["request"]["fid"]) as u32);
+        assert_eq!(
+            request.new_fid,
+            fixture_u64(&fixture["request"]["newFid"]) as u32
+        );
+        assert_eq!(
+            request.wnames,
+            fixture["request"]["wnames"]
+                .as_array()
+                .expect("wnames")
+                .iter()
+                .map(|name| name.as_str().expect("wnames entry").to_string())
+                .collect::<Vec<_>>()
+        );
         assert_eq!(request.open_mode, BindMode::read_only);
-        assert_eq!(request.read_offset, 0);
-        assert_eq!(request.read_count, 32);
+        assert_eq!(
+            request.read_offset,
+            fixture_u64(&fixture["request"]["readOffset"])
+        );
+        assert_eq!(
+            request.read_count,
+            fixture_u64(&fixture["request"]["readCount"]) as u32
+        );
         assert!(request.clunk);
+        assert!(fixture["request"]["clunk"].as_bool().unwrap());
     }
 
     #[test]
     fn inline_compound_result_fixture_decodes() {
-        let result = decode_compound_result(&hex(RESULT_HEX)).unwrap();
-        assert_eq!(result.request_id, 42);
+        let fixture = compound_fixture();
+        let result = decode_compound_result(&fixture_hex(&fixture["result"], "hex")).unwrap();
+        assert_eq!(
+            result.request_id,
+            fixture_u64(&fixture["result"]["requestId"])
+        );
+        let qid = &fixture["result"]["qid"];
         assert_eq!(
             result.qid,
             Some(QidData {
-                kind: 0,
-                version: 3,
-                path: 987_654_321
+                kind: fixture_u64(&qid["type"]) as u8,
+                version: fixture_u64(&qid["version"]) as u32,
+                path: fixture_u64(&qid["path"]),
             })
         );
-        assert_eq!(result.data, b"hello from compound read\n");
+        assert_eq!(
+            result.data,
+            fixture["result"]["dataHex"]
+                .as_str()
+                .map(hex)
+                .expect("dataHex")
+        );
         assert!(result.blob.is_none());
-        assert_eq!(result.stat.as_ref().unwrap().name, "notes.txt");
-        assert_eq!(result.stat.as_ref().unwrap().length, 25);
+        let stat = &fixture["result"]["stat"];
+        assert_eq!(
+            result.stat.as_ref().unwrap().name,
+            stat["name"].as_str().unwrap()
+        );
+        assert_eq!(
+            result.stat.as_ref().unwrap().length,
+            stat["length"].as_str().unwrap().parse::<u64>().unwrap()
+        );
         assert_eq!(result.clunk_status, ResourceStatus::ok);
     }
 
     #[test]
     fn large_compound_result_returns_blake3_handle() {
-        let result = decode_compound_result(&hex(BLOB_RESULT_HEX)).unwrap();
+        let fixture = compound_fixture();
+        let result = decode_compound_result(&fixture_hex(&fixture["blobResult"], "hex")).unwrap();
         assert!(result.data.is_empty());
-        let blob = result.blob.unwrap();
-        assert_eq!(blob.version, BLOB_HANDLE_VERSION);
-        assert_eq!(blob.algorithm, BlobAlgorithm::blake3.0);
-        assert_eq!(blob.digest.len(), BLAKE3_DIGEST_BYTES);
-        assert_eq!(blob.length, 131_072);
-        assert_eq!(blob.expires_at, 1_700_000_600_000);
+        assert_eq!(
+            result.request_id,
+            fixture_u64(&fixture["blobResult"]["requestId"])
+        );
+        assert_eq!(
+            result.blob.unwrap(),
+            blob_expectation(&fixture["blobResult"]["blob"])
+        );
     }
 
     #[test]
     fn read_result_fixtures_decode() {
-        let large = decode_read_result(&hex(READ_BLOB_HEX)).unwrap();
-        assert!(large.data.is_empty());
-        assert_eq!(large.blob.unwrap().length, 131_072);
+        let fixture = blob_fixture();
 
-        let small = decode_read_result(&hex(READ_SMALL_HEX)).unwrap();
-        assert_eq!(small.data, b"small payload");
-        assert!(small.blob.is_none());
+        let blob_read = decode_read_result(&fixture_hex(&fixture["blob"], "hex")).unwrap();
+        assert!(blob_read.data.is_empty());
+        assert_eq!(blob_read.blob.unwrap(), blob_expectation(&fixture["blob"]));
+
+        let small_read = decode_read_result(&fixture_hex(&fixture["smallRead"], "hex")).unwrap();
+        assert_eq!(
+            small_read.data,
+            fixture["smallRead"]["dataHex"]
+                .as_str()
+                .map(hex)
+                .expect("dataHex")
+        );
+        assert!(small_read.blob.is_none());
     }
 
     #[test]
