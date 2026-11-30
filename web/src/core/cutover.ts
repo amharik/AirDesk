@@ -69,8 +69,10 @@ export function resolveCoreSelection(
         }
         break;
       case 'pairing':
-        active = 'native';
-        reason = 'independent-review-required';
+        if (!availability.pairing) {
+          active = 'native';
+          reason = 'binding-unavailable';
+        }
         break;
       case 'sync':
         if (!availability.sync) {
@@ -104,7 +106,7 @@ export class CoreCutoverStore {
     for (const feature of CORE_FEATURES) {
       const fromQuery = queryValue(search, feature);
       const stored = this.storage?.getItem(this.storageKey(feature)) ?? null;
-      const fallback = feature === 'envelope' ? 'core' : 'native';
+      const fallback = feature === 'movement' ? 'native' : 'core';
       this.requested.set(feature, isFeaturePath(fromQuery) ? fromQuery : isFeaturePath(stored) ? stored : fallback);
     }
   }

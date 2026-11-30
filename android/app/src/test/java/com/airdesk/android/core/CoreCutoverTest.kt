@@ -16,9 +16,9 @@ class CoreCutoverTest {
     }
 
     @Test
-    fun defaultsReviewGatedFeaturesToNativeWithoutFallback() {
+    fun defaultsMovementToNativeWithoutFallback() {
         val store = CoreCutoverStore(MemoryStore())
-        for (feature in listOf(CoreFeature.MOVEMENT, CoreFeature.PAIRING)) {
+        for (feature in listOf(CoreFeature.MOVEMENT)) {
             val selection = store.get(feature)
             assertEquals(CoreFeaturePath.NATIVE, selection.requested)
             assertEquals(CoreFeaturePath.NATIVE, selection.active)
@@ -31,10 +31,10 @@ class CoreCutoverTest {
     fun defaultsToCoreForGatedFeaturesWhenProbesPass() {
         val store = CoreCutoverStore(
             MemoryStore(),
-            CoreCutoverAvailability(envelope = true, sync = true),
+            CoreCutoverAvailability(envelope = true, pairing = true, sync = true),
         )
         store.snapshot().forEach { selection ->
-            if (selection.feature == CoreFeature.ENVELOPE || selection.feature == CoreFeature.SYNC) {
+            if (selection.feature != CoreFeature.MOVEMENT) {
                 assertEquals(CoreFeaturePath.CORE, selection.requested)
                 assertEquals(CoreFeaturePath.CORE, selection.active)
                 assertEquals(CoreFallbackReason.NONE, selection.reason)
@@ -50,7 +50,7 @@ class CoreCutoverTest {
     @Test
     fun fallsGatedFeaturesBackWhenProbesFail() {
         val store = CoreCutoverStore(MemoryStore())
-        for (feature in listOf(CoreFeature.ENVELOPE, CoreFeature.SYNC)) {
+        for (feature in listOf(CoreFeature.ENVELOPE, CoreFeature.PAIRING, CoreFeature.SYNC)) {
             val selection = store.get(feature)
             assertEquals(CoreFeaturePath.CORE, selection.requested)
             assertEquals(CoreFeaturePath.NATIVE, selection.active)
@@ -60,14 +60,14 @@ class CoreCutoverTest {
     }
 
     @Test
-    fun respectsAvailabilityAndReviewGates() {
+    fun respectsAvailabilityGates() {
         val store = CoreCutoverStore(
             MemoryStore(),
             CoreCutoverAvailability(movement = true),
         )
         assertEquals(CoreFeaturePath.CORE, store.set(CoreFeature.MOVEMENT, CoreFeaturePath.CORE).active)
         assertEquals(
-            CoreFallbackReason.INDEPENDENT_REVIEW_REQUIRED,
+            CoreFallbackReason.BINDING_UNAVAILABLE,
             store.set(CoreFeature.PAIRING, CoreFeaturePath.CORE).reason,
         )
         assertEquals(

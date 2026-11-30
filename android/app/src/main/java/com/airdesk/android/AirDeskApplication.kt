@@ -7,6 +7,7 @@ import com.airdesk.android.core.CoreFFISmoke
 import com.airdesk.android.core.CoreCutoverAvailability
 import com.airdesk.android.core.CoreCutoverStore
 import com.airdesk.android.core.CoreEnvelopeSupport
+import com.airdesk.android.core.CorePairingSupport
 import com.airdesk.android.core.CoreSyncSupport
 import com.airdesk.android.fabric.IrohFabricPeer
 import com.airdesk.android.identity.DeviceIdentity
@@ -39,6 +40,7 @@ class AppContainer(context: Context) {
         keyValueStore,
         CoreCutoverAvailability(
             envelope = CoreEnvelopeSupport.isAvailable,
+            pairing = CorePairingSupport.isAvailable,
             sync = CoreSyncSupport.isAvailable,
         ),
     )
