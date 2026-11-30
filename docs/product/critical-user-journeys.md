@@ -28,7 +28,8 @@
 1. Surface liveliness badge on the browser presentation page: frame count, last-frame age, explicit `Stalled` state after a configurable quiet period, waiting state before the first frame, hidden when disconnected (injectable clock/poll for deterministic tests).
 2. Reconnect truthfulness on the same page: `Reconnecting (attempt N of 8)` while retrying and an explicit `Auto-reconnect stopped after 8 attempts` state with recovery guidance; manual Reconnect restarts the automatic loop.
 3. CI: `ios.yml` now also runs the `AirDeskUITests` flow suite on iPhone and iPad simulator destinations and triggers on `core/**` and `protocol/**` changes; `android.yml` and `desktop-shell.yml` trigger on `protocol/fixtures/**` (the DeviceAgent and input contracts drive their suites); every workflow gained `workflow_dispatch`.
-4. Title-bar double-click zoom in the window manager: double-clicking a window title bar toggles maximize/restore (macOS convention); double-clicks on traffic-light buttons are ignored. No new timers or layout work on the movement path.
+4. Gesture-tutorial overlay (CUJ-3, flag-gated): `desktop.js` gains a `#gesture-tutorial` dialog with the Air Cursor gesture list, reachable via Help → Show Gestures (always) and shown on first shell-ready when the page is opened with `?gestures=1` (dismissal persists in the `gesture-tutorial` preference). Default-off keeps the first-run flow and the new iOS UI-test job untouched; flipping the default to on-first-launch is gated on UI-test coverage of the overlay.
+5. Title-bar double-click zoom in the window manager: double-clicking a window title bar toggles maximize/restore (macOS convention); double-clicks on traffic-light buttons are ignored. No new timers or layout work on the movement path.
 
 ## 4. Sequenced next (not yet implemented — no claims)
 

@@ -50,10 +50,13 @@
   var winboxManager = null;
   var lastRootRefreshWidth = 0;
   var useWinBox = false;
+  var gesturesRequested = false;
   try {
-    var requestedManager = new URLSearchParams(window.location.search).get('windowManager');
+    var params = new URLSearchParams(window.location.search);
+    var requestedManager = params.get('windowManager');
     var savedManager = loadPreference('window-manager', 'winbox');
     useWinBox = requestedManager ? requestedManager !== 'legacy' : savedManager !== 'legacy';
+    gesturesRequested = params.get('gestures') === '1';
   } catch (error) { /* URLSearchParams can be unavailable in older webviews */ }
   if (useWinBox && window.AirDeskWinBox && windowLayer) {
     winboxManager = window.AirDeskWinBox.createManager({
@@ -107,6 +110,38 @@
     toast.classList.add('visible');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toast.classList.remove('visible'); }, 2200);
+  }
+
+  function showGestureTutorial(force) {
+    var existing = document.getElementById('gesture-tutorial');
+    if (existing) existing.remove();
+    if (!force && loadPreference('gesture-tutorial', '') === 'done') return;
+    var overlay = document.createElement('div');
+    overlay.id = 'gesture-tutorial';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'AirDesk gestures');
+    overlay.innerHTML =
+      '<div class="gesture-card">' +
+        '<h2>Air Cursor gestures</h2>' +
+        '<dl class="gesture-list">' +
+          '<div><dt>One finger move</dt><dd>Move pointer</dd></div>' +
+          '<div><dt>Tap</dt><dd>Click</dd></div>' +
+          '<div><dt>Double tap</dt><dd>Double click</dd></div>' +
+          '<div><dt>Long press + move</dt><dd>Drag</dd></div>' +
+          '<div><dt>Two-finger move</dt><dd>Scroll</dd></div>' +
+          '<div><dt>Two-finger tap</dt><dd>Right click</dd></div>' +
+        '</dl>' +
+        '<p class="gesture-foot">Find this anytime in Help \u2192 Show Gestures.</p>' +
+        '<button type="button" class="gesture-dismiss" aria-label="Got it">Got it</button>' +
+      '</div>';
+    document.body.appendChild(overlay);
+    overlay.querySelector('.gesture-dismiss').addEventListener('click', function () {
+      overlay.remove();
+      savePreference('gesture-tutorial', 'done');
+      debugLog('desktop.gestureTutorial=dismissed');
+    });
+    debugLog('desktop.gestureTutorial=shown');
   }
 
   function updateClock() {
@@ -517,6 +552,7 @@
       case 'shut-down': notify('The demo desktop remains online'); break;
       case 'help': openApp('welcome'); break;
       case 'shortcuts': openApp('notes'); setTimeout(function () { notify('Open Notes → Remote shortcuts'); }, 350); break;
+      case 'show-gestures': showGestureTutorial(true); break;
       case 'diagnostics':
         AD.post({ version: 1, type: 'action', sessionId: AD.sessionId, action: 'diagnostics', timestamp: Date.now() });
         notify('Opened session diagnostics on ' + (AD.device || 'this device'));
@@ -616,6 +652,7 @@
         return [
           { label: 'AirDesk Help', action: 'help' },
           { label: 'Keyboard Shortcuts', action: 'shortcuts' },
+          { label: 'Show Gestures', action: 'show-gestures' },
           { separator: true },
           { label: 'Session Diagnostics', action: 'diagnostics' }
         ];
@@ -1780,6 +1817,7 @@
       AD.ready();
       AD.viewport(window.innerWidth, window.innerHeight);
       AD.state('shell.ready');
+      if (gesturesRequested) showGestureTutorial(false);
     }
 
     if (window.AirDeskKernel) {
