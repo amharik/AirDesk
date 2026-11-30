@@ -31,6 +31,8 @@ import AirDesk.Protocol.ResourceWrite as FlatResourceWrite
 import AirDesk.Protocol.ResourceWriteResult as FlatResourceWriteResult
 import AirDesk.Protocol.SyncRecord as FlatSyncRecord
 import AirDesk.Protocol.Viewport as FlatViewport
+import com.airdesk.android.core.AdfpEnvelopeCoreBridge
+import com.airdesk.android.core.AdfpEnvelopeJson
 import com.airdesk.android.fabric.FabricIncoming
 import com.airdesk.android.fabric.IrohFabricChannel
 import com.google.flatbuffers.FlatBufferBuilder
@@ -260,15 +262,27 @@ class AdfpFabricSession {
         is AdfpSessionPayload.Sync -> IrohFabricChannel.SYNC
     }
 
-    fun encode(payload: AdfpSessionPayload, header: AdfpControlHeader): ByteArray =
-        encode(channelFor(payload), payload, header)
+    fun encode(
+        payload: AdfpSessionPayload,
+        header: AdfpControlHeader,
+        core: AdfpEnvelopeCoreBridge? = null,
+    ): ByteArray = encode(channelFor(payload), payload, header, core)
 
     fun encode(
         channel: IrohFabricChannel,
         payload: AdfpSessionPayload,
         header: AdfpControlHeader,
+        core: AdfpEnvelopeCoreBridge? = null,
     ): ByteArray {
         requireAllowed(channel, payload)
+        if (core != null) {
+            val coreBytes = when (payload) {
+                is AdfpSessionPayload.Input -> encodeCoreOrNull(core, payload.event, header)
+                is AdfpSessionPayload.Control -> encodeCoreOrNull(core, payload.message, header)
+                else -> null
+            }
+            if (coreBytes != null) return coreBytes
+        }
         val bytes = when (payload) {
             is AdfpSessionPayload.Identity ->
                 AdfpProtocol.encodeDeviceIdentity(header, payload.identity)
@@ -280,13 +294,42 @@ class AdfpFabricSession {
             is AdfpSessionPayload.Sync -> encodeSync(header, payload.record)
             is AdfpSessionPayload.Resource -> encodeResource(header, payload.rpc)
         }
+        requireEnvelopeSize(bytes)
+        return bytes
+    }
+
+    private fun encodeCoreOrNull(
+        core: AdfpEnvelopeCoreBridge,
+        event: AdfpInputEvent,
+        header: AdfpControlHeader,
+    ): ByteArray? = encodeCoreOrNull(core) { AdfpEnvelopeJson.inputEnvelopeJson(event, header) }
+
+    private fun encodeCoreOrNull(
+        core: AdfpEnvelopeCoreBridge,
+        message: AdfpControlMessage,
+        header: AdfpControlHeader,
+    ): ByteArray? = encodeCoreOrNull(core) { AdfpEnvelopeJson.controlEnvelopeJson(message, header) }
+
+    private inline fun encodeCoreOrNull(
+        core: AdfpEnvelopeCoreBridge,
+        envelopeJson: () -> String,
+    ): ByteArray? = try {
+        core.encode(envelopeJson(), nowEpochMillis())
+    } catch (error: AdfpException) {
+        throw error
+    } catch (error: Exception) {
+        null
+    }
+
+    private fun nowEpochMillis(): ULong = System.currentTimeMillis().toULong()
+
+    private fun requireEnvelopeSize(bytes: ByteArray) {
         if (bytes.size > AdfpProtocol.MAX_ENVELOPE_BYTES) {
             throw AdfpException(
                 AdfpError.OVERSIZED,
                 "ADFP envelope is ${bytes.size} bytes; limit is ${AdfpProtocol.MAX_ENVELOPE_BYTES}",
             )
         }
-        return bytes
     }
 
     fun decodeHeader(
@@ -303,7 +346,21 @@ class AdfpFabricSession {
         channel: IrohFabricChannel,
         bytes: ByteArray,
         nowEpochMillis: ULong = System.currentTimeMillis().toULong(),
+        core: AdfpEnvelopeCoreBridge? = null,
     ): AdfpSessionPayload {
+        if (core != null) {
+            val corePayload = try {
+                decodeCore(core, bytes, nowEpochMillis)
+            } catch (error: AdfpException) {
+                throw error
+            } catch (error: Exception) {
+                null
+            }
+            if (corePayload != null) {
+                requireAllowed(channel, corePayload)
+                return corePayload
+            }
+        }
         val envelope = decodeEnvelope(bytes, nowEpochMillis)
         val payload = try {
             when {
@@ -364,13 +421,30 @@ class AdfpFabricSession {
         return payload
     }
 
-    fun dispatch(incoming: FabricIncoming): AdfpSessionPayload? = when (incoming) {
-        is FabricIncoming.Reliable -> decode(incoming.channel, incoming.payload)
+    fun dispatch(
+        incoming: FabricIncoming,
+        core: AdfpEnvelopeCoreBridge? = null,
+    ): AdfpSessionPayload? = when (incoming) {
+        is FabricIncoming.Reliable -> decode(incoming.channel, incoming.payload, core = core)
         is FabricIncoming.Movement -> null
         is FabricIncoming.Invalid -> throw AdfpException(
             AdfpError.MALFORMED,
             "invalid fabric frame: ${incoming.reason}",
         )
+    }
+
+    private fun decodeCore(
+        core: AdfpEnvelopeCoreBridge,
+        bytes: ByteArray,
+        nowEpochMillis: ULong,
+    ): AdfpSessionPayload? {
+        requireEnvelopeSize(bytes)
+        val decoding = AdfpEnvelopeJson.parseEnvelope(core.decode(bytes, nowEpochMillis))
+        return when (decoding.payloadType) {
+            "InputEvent" -> AdfpSessionPayload.Input(AdfpEnvelopeJson.decodedInput(decoding))
+            "ControlMessage" -> AdfpSessionPayload.Control(AdfpEnvelopeJson.decodedControl(decoding))
+            else -> null
+        }
     }
 
     private fun requireAllowed(channel: IrohFabricChannel, payload: AdfpSessionPayload) {
