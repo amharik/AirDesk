@@ -16,7 +16,11 @@ import com.airdesk.android.pairing.NonceStore
 import com.airdesk.android.pairing.PairingService
 import com.airdesk.android.pairing.PeerRegistry
 import com.airdesk.android.pairing.SharedPreferencesKeyValueStore
+import com.airdesk.android.sync.WorkspaceSyncManager
 import computer.iroh.IrohAndroid
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class AirDeskApplication : Application() {
     override fun onCreate() {
@@ -49,4 +53,12 @@ class AppContainer(context: Context) {
     val nonceStore = NonceStore(keyValueStore)
     val pairingService = PairingService(peerRegistry, nonceStore)
     val irohPeer: IrohFabricPeer by lazy { IrohFabricPeer(context) }
+
+    val workspaceSync: WorkspaceSyncManager by lazy {
+        WorkspaceSyncManager(
+            cutover = coreCutover,
+            keyValueStore = keyValueStore,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        )
+    }
 }
