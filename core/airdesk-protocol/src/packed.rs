@@ -221,13 +221,7 @@ mod tests {
     };
     use crate::movement::MAGIC;
     use flatbuffers::FlatBufferBuilder;
-
-    const SESSION_TAG: u64 = 1_623_645_925_111_568_461;
-    const POINTER_HEX: &str =
-        "4144010000000000070000002a0000007b68e5cf8b0100004d1849cf5d5988160000803e0000403f00010000";
-    const SCROLL_HEX: &str =
-        "4144010500000000070000002b0000007b68e5cf8b0100004d1849cf5d598816000048c100005040";
-    const CANCEL_HEX: &str = "4144010400000000070000002c0000007b68e5cf8b0100004d1849cf5d598816";
+    use serde_json::Value;
 
     fn hex(value: &str) -> Vec<u8> {
         (0..value.len())
@@ -236,29 +230,115 @@ mod tests {
             .collect()
     }
 
+    fn shared_fixtures() -> Vec<Value> {
+        serde_json::from_str(include_str!(
+            "../../../protocol/fixtures/packed-frames.json"
+        ))
+        .expect("shared packed frame fixtures parse")
+    }
+
+    fn fixture_named<'a>(fixtures: &'a [Value], name: &str) -> &'a Value {
+        fixtures
+            .iter()
+            .find(|fixture| fixture["name"] == *name)
+            .unwrap_or_else(|| panic!("missing fixture {name}"))
+    }
+
+    fn fixture_bytes(fixture: &Value) -> Vec<u8> {
+        hex(fixture["hex"].as_str().expect("fixture hex"))
+    }
+
+    fn event_kind(name: &str) -> EventType {
+        match name {
+            "pointer_move" => EventType::pointer_move,
+            "pointer_down" => EventType::pointer_down,
+            "pointer_up" => EventType::pointer_up,
+            "pointer_click" => EventType::pointer_click,
+            "pointer_cancel" => EventType::pointer_cancel,
+            "scroll" => EventType::scroll,
+            other => panic!("unsupported fixture event kind {other}"),
+        }
+    }
+
+    fn assert_optional_f32(value: Option<f32>, expected: &Value) {
+        if expected.is_null() {
+            assert_eq!(value, None);
+        } else {
+            assert_eq!(value.map(f64::from), expected.as_f64());
+        }
+    }
+
+    fn assert_optional_u8(value: Option<u8>, expected: &Value) {
+        if expected.is_null() {
+            assert_eq!(value, None);
+        } else {
+            assert_eq!(
+                value.map(u64::from),
+                Some(expected.as_u64().expect("u8 fixture field"))
+            );
+        }
+    }
+
+    fn assert_matches_expected(frame: &PackedFrame, expected: &Value) {
+        assert_eq!(
+            frame.kind,
+            event_kind(expected["kind"].as_str().expect("fixture kind"))
+        );
+        assert_eq!(
+            frame.generation,
+            u32::try_from(expected["generation"].as_u64().expect("generation")).unwrap()
+        );
+        assert_eq!(
+            frame.seq,
+            u32::try_from(expected["seq"].as_u64().expect("seq")).unwrap()
+        );
+        assert_eq!(
+            frame.timestamp,
+            expected["timestamp"]
+                .as_str()
+                .expect("timestamp")
+                .parse::<u64>()
+                .expect("timestamp digits")
+        );
+        assert_eq!(
+            frame.session_tag,
+            expected["sessionTag"]
+                .as_str()
+                .expect("sessionTag")
+                .parse::<u64>()
+                .expect("sessionTag digits")
+        );
+        assert_optional_f32(frame.x, &expected["x"]);
+        assert_optional_f32(frame.y, &expected["y"]);
+        assert_optional_f32(frame.dx, &expected["dx"]);
+        assert_optional_f32(frame.dy, &expected["dy"]);
+        assert_optional_u8(frame.button, &expected["button"]);
+        assert_optional_u8(frame.click_count, &expected["clickCount"]);
+    }
+
     #[test]
     fn session_tag_matches_shared_fixture() {
-        assert_eq!(PackedFrame::session_tag("session-1"), Ok(SESSION_TAG));
+        let fixtures = shared_fixtures();
+        let expected = fixture_named(&fixtures, "pointer-move")["expected"]["sessionTag"]
+            .as_str()
+            .expect("sessionTag")
+            .parse::<u64>()
+            .expect("sessionTag digits");
+        assert_eq!(PackedFrame::session_tag("session-1"), Ok(expected));
     }
 
     #[test]
     fn pointer_fixture_decodes() {
-        let frame = PackedFrame::decode(&hex(POINTER_HEX)).unwrap();
-        assert_eq!(frame.kind, EventType::pointer_move);
-        assert_eq!(frame.generation, 7);
-        assert_eq!(frame.seq, 42);
-        assert_eq!(frame.timestamp, 1_700_000_000_123);
-        assert_eq!(frame.session_tag, SESSION_TAG);
-        assert_eq!(frame.x, Some(0.25));
-        assert_eq!(frame.y, Some(0.75));
-        assert_eq!(frame.button, Some(0));
-        assert_eq!(frame.click_count, Some(1));
+        let fixtures = shared_fixtures();
+        let fixture = fixture_named(&fixtures, "pointer-move");
+        let frame = PackedFrame::decode(&fixture_bytes(fixture)).unwrap();
+        assert_matches_expected(&frame, &fixture["expected"]);
     }
 
     #[test]
     fn fixtures_round_trip_byte_for_byte() {
-        for fixture in [POINTER_HEX, SCROLL_HEX, CANCEL_HEX] {
-            let bytes = hex(fixture);
+        for fixture in shared_fixtures() {
+            let bytes = fixture_bytes(&fixture);
             assert_eq!(
                 PackedFrame::decode(&bytes).unwrap().encode().unwrap(),
                 bytes
@@ -268,26 +348,25 @@ mod tests {
 
     #[test]
     fn scroll_and_cancel_fixtures() {
-        let scroll = PackedFrame::decode(&hex(SCROLL_HEX)).unwrap();
-        assert_eq!(scroll.kind, EventType::scroll);
-        assert_eq!(scroll.dx, Some(-12.5));
-        assert_eq!(scroll.dy, Some(3.25));
-
-        let cancel = PackedFrame::decode(&hex(CANCEL_HEX)).unwrap();
-        assert_eq!(cancel.kind, EventType::pointer_cancel);
-        assert_eq!(cancel.x, None);
+        let fixtures = shared_fixtures();
+        for name in ["scroll", "pointer-cancel"] {
+            let fixture = fixture_named(&fixtures, name);
+            let frame = PackedFrame::decode(&fixture_bytes(fixture)).unwrap();
+            assert_matches_expected(&frame, &fixture["expected"]);
+        }
     }
 
     #[test]
     fn malformed_frames_are_rejected() {
-        let mut bad_magic = hex(POINTER_HEX);
+        let base = fixture_bytes(&shared_fixtures()[0]);
+        let mut bad_magic = base.clone();
         bad_magic[0] = 0;
         assert_eq!(
             PackedFrame::decode(&bad_magic),
             Err(PackedError::InvalidMagic)
         );
 
-        let mut bad_version = hex(POINTER_HEX);
+        let mut bad_version = base.clone();
         bad_version[2] = 2;
         assert_eq!(
             PackedFrame::decode(&bad_version),
