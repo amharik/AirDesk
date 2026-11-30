@@ -6,6 +6,8 @@ import {
   decodeADFPHeader,
   validateADFPHeader
 } from './adfp';
+import type { AdfpEnvelopeCoreBridge } from '../core/adfp-adapter';
+import { decodedInputFromJson, inputEnvelopeJson } from '../core/adfp-adapter';
 import { Envelope } from './generated/air-desk/protocol/envelope';
 import { EventType } from './generated/air-desk/protocol/event-type';
 import { InputEvent } from './generated/air-desk/protocol/input-event';
@@ -119,9 +121,23 @@ function validate(payload: InputPayload): void {
   }
 }
 
-export function encodeInput(payload: InputPayload, header?: ADFPHeader): Uint8Array {
+export function encodeInput(
+  payload: InputPayload,
+  header?: ADFPHeader,
+  core: AdfpEnvelopeCoreBridge | null = null,
+  nowEpochMillis = BigInt(Date.now())
+): Uint8Array {
   validate(payload);
-  if (header) validateADFPHeader(header);
+  if (header) validateADFPHeader(header, nowEpochMillis);
+  if (core) {
+    try {
+      const bytes = core.encode(inputEnvelopeJson(payload, header), Number(nowEpochMillis));
+      assertADFPEnvelopeSize(bytes);
+      return bytes;
+    } catch {
+      // Fall back to the native encoder when the core rejects the envelope.
+    }
+  }
   const builder = new flatbuffers.Builder(256);
   const sessionId = builder.createString(payload.sessionId);
   const key = stringOffset(builder, payload.key);
@@ -174,8 +190,19 @@ export function encodeInput(payload: InputPayload, header?: ADFPHeader): Uint8Ar
   return bytes;
 }
 
-export function decodeInput(bytes: Uint8Array, nowEpochMillis = BigInt(Date.now())): DecodedInput {
+export function decodeInput(
+  bytes: Uint8Array,
+  nowEpochMillis = BigInt(Date.now()),
+  core: AdfpEnvelopeCoreBridge | null = null
+): DecodedInput {
   assertADFPEnvelopeSize(bytes);
+  if (core) {
+    try {
+      return decodedInputFromJson(core.decode(bytes, Number(nowEpochMillis)));
+    } catch {
+      // Fall back to the native decoder when the core rejects the envelope.
+    }
+  }
   const buffer = new flatbuffers.ByteBuffer(bytes);
   if (!Envelope.bufferHasIdentifier(buffer)) throw new InputProtocolError('missing envelope identifier');
   const envelope = Envelope.getRootAsEnvelope(buffer);
