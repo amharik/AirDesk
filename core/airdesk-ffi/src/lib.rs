@@ -13,6 +13,9 @@ use airdesk_pairing::spake2plus::{
 use airdesk_protocol::movement::{
     OneEuroFilter, OneEuroFilterError, OneEuroParameters, PackedMovementError, PackedMovementFrame,
 };
+use airdesk_protocol::{
+    decode, encode_control, encode_input, AdfpEnvelope, AdfpError, AdfpPayload,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -103,6 +106,49 @@ pub fn core_sync_merge_snapshots(
         &local_json,
         &remote_json,
     )?)
+}
+
+#[derive(Debug, PartialEq, thiserror::Error, uniffi::Error)]
+pub enum CoreAdfpError {
+    #[error("invalid ADFP envelope: {0}")]
+    Invalid(String),
+}
+
+impl From<AdfpError> for CoreAdfpError {
+    fn from(error: AdfpError) -> Self {
+        Self::Invalid(error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for CoreAdfpError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Invalid(error.to_string())
+    }
+}
+
+/// Encode a platform ADFP envelope (the shared fixture JSON schema) into
+/// FlatBuffers bytes with the shared core codec.
+#[uniffi::export]
+pub fn core_adfp_encode(
+    envelope_json: String,
+    now_epoch_millis: u64,
+) -> Result<Vec<u8>, CoreAdfpError> {
+    let envelope: AdfpEnvelope = serde_json::from_str(&envelope_json)?;
+    match envelope.payload {
+        AdfpPayload::Input(event) => Ok(encode_input(&event, &envelope.header, now_epoch_millis)?),
+        AdfpPayload::Control(message) => Ok(encode_control(
+            &message,
+            &envelope.header,
+            now_epoch_millis,
+        )?),
+    }
+}
+
+/// Decode FlatBuffers ADFP envelope bytes into the shared fixture JSON schema.
+#[uniffi::export]
+pub fn core_adfp_decode(data: Vec<u8>, now_epoch_millis: u64) -> Result<String, CoreAdfpError> {
+    let envelope = decode(&data, now_epoch_millis)?;
+    Ok(serde_json::to_string(&envelope)?)
 }
 
 fn movement_lock_error<T>(_error: std::sync::PoisonError<T>) -> CoreMovementError {
@@ -443,6 +489,72 @@ mod tests {
             "dev-b"
         );
         assert!(core_sync_merge_snapshots("{".into(), "{}".into()).is_err());
+    }
+
+    const ADFP_FIXTURE: &str = include_str!("../../../protocol/fixtures/adfp/envelope-v1.json");
+
+    #[test]
+    fn adfp_exports_match_shared_fixtures() {
+        let fixture: serde_json::Value = serde_json::from_str(ADFP_FIXTURE).expect("ADFP fixture");
+        let now = fixture["nowEpochMillis"]
+            .as_str()
+            .expect("nowEpochMillis")
+            .parse::<u64>()
+            .expect("epoch digits");
+
+        for case in fixture["cases"].as_array().expect("cases") {
+            let name = case["name"].as_str().expect("case name");
+            let fixture_bytes = hex(case["hex"].as_str().expect("fixture hex"));
+
+            let decoded_from_fixture: AdfpEnvelope =
+                serde_json::from_str(&core_adfp_decode(fixture_bytes.clone(), now).unwrap())
+                    .unwrap();
+
+            let envelope_json = serde_json::json!({
+                "header": fixture["header"],
+                "payloadType": case["payloadType"],
+                "payload": case["payload"],
+            })
+            .to_string();
+            let expected: AdfpEnvelope = serde_json::from_str(&envelope_json).unwrap();
+            assert_eq!(decoded_from_fixture, expected, "case {name}");
+
+            let encoded = core_adfp_encode(envelope_json, now).unwrap();
+            let decoded_from_core: AdfpEnvelope =
+                serde_json::from_str(&core_adfp_decode(encoded, now).unwrap()).unwrap();
+            assert_eq!(decoded_from_core, expected, "case {name} round trip");
+        }
+
+        for invalid in fixture["invalid"].as_array().expect("invalid cases") {
+            assert!(
+                core_adfp_decode(hex(invalid["hex"].as_str().expect("invalid hex")), now).is_err(),
+                "invalid case {}",
+                invalid["name"].as_str().expect("invalid name")
+            );
+        }
+    }
+
+    #[test]
+    fn adfp_exports_reject_bad_json_and_expired_headers() {
+        assert!(core_adfp_encode("{".into(), 0).is_err());
+
+        let fixture: serde_json::Value = serde_json::from_str(ADFP_FIXTURE).expect("ADFP fixture");
+        let case = &fixture["cases"][0];
+        let envelope_json = serde_json::json!({
+            "header": fixture["header"],
+            "payloadType": case["payloadType"],
+            "payload": case["payload"],
+        })
+        .to_string();
+        let expired = fixture["header"]["expiresAt"]
+            .as_str()
+            .expect("expiresAt")
+            .parse::<u64>()
+            .expect("epoch digits");
+        assert_eq!(
+            core_adfp_encode(envelope_json, expired).unwrap_err(),
+            CoreAdfpError::Invalid("HeaderExpired".into())
+        );
     }
 
     #[test]

@@ -10,7 +10,18 @@ export interface CoreSmokeResult {
   compatible: boolean;
 }
 
+export interface CoreAdfpModule {
+  coreAdfpEncode(envelopeJson: string, nowEpochMillis: number): Uint8Array;
+  coreAdfpDecode(data: Uint8Array, nowEpochMillis: number): string;
+}
+
 export type CoreSmokeLoader = () => Promise<CoreSmokeModule>;
+
+export function probeCoreAdfpSupport(module: unknown): boolean {
+  if (typeof module !== 'object' || module === null) return false;
+  const candidate = module as Partial<CoreAdfpModule>;
+  return typeof candidate.coreAdfpEncode === 'function' && typeof candidate.coreAdfpDecode === 'function';
+}
 
 export const defaultCoreSmokeModuleURL = '/core/airdesk_wasm.js';
 
