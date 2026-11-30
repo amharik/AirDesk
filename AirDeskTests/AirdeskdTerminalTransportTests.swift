@@ -253,10 +253,13 @@ final class AirdeskdTerminalTransportTests: XCTestCase {
         try await controller.resume()
         await drain()
 
-        XCTAssertEqual(received.all.count, 1)
-        XCTAssertEqual(received.all.first?.frameType, .attach)
-        XCTAssertEqual(received.all.first?.sessionId, "sess-e2e")
-        XCTAssertEqual(received.all.first?.replayFromSequence, 0)
+        let sent = byteTransport.recordedBytes()
+        XCTAssertEqual(sent.count, 1)
+        var sentBuffer = sent[0]
+        let sentFrame = try TerminalFabricCodec.takeLengthPrefixedFrame(from: &sentBuffer)
+        XCTAssertEqual(sentFrame?.frameType, .attach)
+        XCTAssertEqual(sentFrame?.sessionId, "sess-e2e")
+        XCTAssertEqual(sentFrame?.replayFromSequence, 0)
 
         let attached = TerminalFabricFrame(
             frameType: .attached,
@@ -289,6 +292,7 @@ final class AirdeskdTerminalTransportTests: XCTestCase {
         await drain()
 
         XCTAssertEqual(controller.state, .attached)
+        XCTAssertEqual(recorder.all, [attached, firstData, secondData])
         XCTAssertEqual(events.dataCount, 2)
         let acknowledged = await controller.acknowledgedSequence
         XCTAssertEqual(acknowledged, 2)
