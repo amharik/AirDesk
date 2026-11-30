@@ -33,7 +33,7 @@ fun createAdfpEnvelopeCoreBridge(): AdfpEnvelopeCoreBridge? =
     if (CoreEnvelopeSupport.isAvailable) NativeAdfpEnvelopeCoreBridge else null
 
 object AdfpEnvelopeJson {
-    private val json = Json {
+    private val parser = Json {
         ignoreUnknownKeys = true
     }
 
@@ -100,7 +100,7 @@ object AdfpEnvelopeJson {
 
     fun parseEnvelope(json: String): Decoded {
         val parsed = try {
-            json.parseToJsonElement(json).jsonObject
+            parser.parseToJsonElement(json).jsonObject
         } catch (error: IllegalArgumentException) {
             throw IllegalArgumentException("not a canonical ADFP envelope", error)
         }
@@ -118,7 +118,8 @@ object AdfpEnvelopeJson {
         val payload = decoding.payload
         return AdfpControlMessage(
             version = payload.uint("version") ?: 1u,
-            type = payload.uByte("type"),
+            type = payload.uByte("type")
+                ?: throw IllegalArgumentException("control payload is missing type"),
             sessionId = payload.string("sessionId"),
             generation = payload.uint("generation") ?: 0u,
             seq = payload.uint("seq") ?: 0u,
@@ -139,7 +140,8 @@ object AdfpEnvelopeJson {
         val payload = decoding.payload
         return AdfpInputEvent(
             version = payload.uint("version") ?: 1u,
-            type = payload.uByte("type"),
+            type = payload.uByte("type")
+                ?: throw IllegalArgumentException("input payload is missing type"),
             sessionId = payload.string("sessionId"),
             generation = payload.uint("generation") ?: 0u,
             seq = payload.uint("seq") ?: 0u,
@@ -173,7 +175,8 @@ object AdfpEnvelopeJson {
     private fun headerFromJson(header: JsonObject): AdfpControlHeader = AdfpControlHeader(
         messageId = header.string("messageId"),
         senderDeviceId = header.string("senderDeviceId"),
-        senderRole = header.uByte("senderRole"),
+        senderRole = header.uByte("senderRole")
+            ?: throw IllegalArgumentException("header is missing senderRole"),
         correlationId = header.stringOrNull("correlationId"),
         idempotencyKey = header.stringOrNull("idempotencyKey"),
         expiresAtEpochMillis = header.uLong("expiresAt") ?: 0u,
