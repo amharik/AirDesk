@@ -7,6 +7,7 @@ import com.airdesk.android.core.CoreFFISmoke
 import com.airdesk.android.core.CoreCutoverAvailability
 import com.airdesk.android.core.CoreCutoverStore
 import com.airdesk.android.core.CoreEnvelopeSupport
+import com.airdesk.android.core.CoreSyncSupport
 import com.airdesk.android.fabric.IrohFabricPeer
 import com.airdesk.android.identity.DeviceIdentity
 import com.airdesk.android.identity.DeviceIdentityStore
@@ -36,7 +37,10 @@ class AppContainer(context: Context) {
     val identityStore = DeviceIdentityStore(context)
     val coreCutover = CoreCutoverStore(
         keyValueStore,
-        CoreCutoverAvailability(envelope = CoreEnvelopeSupport.isAvailable),
+        CoreCutoverAvailability(
+            envelope = CoreEnvelopeSupport.isAvailable,
+            sync = CoreSyncSupport.isAvailable,
+        ),
     )
     val identity: DeviceIdentity by lazy { identityStore.loadOrCreate() }
     val peerRegistry = PeerRegistry(keyValueStore)

@@ -30,6 +30,11 @@ exists and where its boundary sits.
 
 A dash means the platform has no implementation of that protocol yet. When one
 lands, it must consume the existing fixture rather than duplicating vectors.
+Platforms may also consume a protocol through the shared-core bindings instead
+of re-implementing it; those bindings carry the fixture tests. Android's
+workspace snapshot merge, for example, runs through the
+`coreSyncMergeSnapshots` binding via `WorkspaceSyncRuntime`, so the sync merge
+fixture is enforced in the Rust core suites rather than duplicated in Kotlin.
 
 ## Rules
 
