@@ -17,14 +17,32 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 describe('core cutover control plane', () => {
-  it('defaults every feature to native with no fallback', () => {
+  it('defaults the envelope to core and the other features to native', () => {
     const store = new CoreCutoverStore();
     for (const selection of store.snapshot()) {
-      expect(selection.requested).toBe('native');
-      expect(selection.active).toBe('native');
-      expect(selection.reason).toBe('none');
-      expect(selection.isFallback).toBe(false);
+      if (selection.feature === 'envelope') {
+        expect(selection.requested).toBe('core');
+        expect(selection.active).toBe('native');
+        expect(selection.reason).toBe('binding-unavailable');
+        expect(selection.isFallback).toBe(true);
+      } else {
+        expect(selection.requested).toBe('native');
+        expect(selection.active).toBe('native');
+        expect(selection.reason).toBe('none');
+        expect(selection.isFallback).toBe(false);
+      }
     }
+  });
+
+  it('enables the core envelope when the binding probe passes', () => {
+    expect(
+      resolveCoreSelection('envelope', 'core', { ...DEFAULT_CORE_AVAILABILITY, envelope: true })
+    ).toMatchObject({ active: 'core', reason: 'none', isFallback: false });
+
+    const store = new CoreCutoverStore({
+      availability: { ...DEFAULT_CORE_AVAILABILITY, envelope: true }
+    });
+    expect(store.get('envelope')).toMatchObject({ requested: 'core', active: 'core', reason: 'none' });
   });
 
   it('honors query requests and reports gated fallbacks', () => {
@@ -78,13 +96,13 @@ describe('core cutover control plane', () => {
     expect(reloaded.telemetry()).toContain('pairing=native requested=core reason=independent-review-required');
   });
 
-  it('treats invalid stored values as native', () => {
+  it('treats invalid stored values as the feature default', () => {
     const storage = memoryStorage(
       Object.fromEntries(CORE_FEATURES.map((feature) => [`airdesk.core.${feature}`, 'bogus']))
     );
     const store = new CoreCutoverStore({ storage });
     for (const feature of CORE_FEATURES) {
-      expect(store.get(feature).requested).toBe('native');
+      expect(store.get(feature).requested).toBe(feature === 'envelope' ? 'core' : 'native');
     }
   });
 });

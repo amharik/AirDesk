@@ -16,13 +16,45 @@ class CoreCutoverTest {
     }
 
     @Test
-    fun defaultsToNativeWithoutFallback() {
+    fun defaultsReviewGatedFeaturesToNativeWithoutFallback() {
         val store = CoreCutoverStore(MemoryStore())
-        store.snapshot().forEach { selection ->
+        for (feature in listOf(CoreFeature.MOVEMENT, CoreFeature.PAIRING)) {
+            val selection = store.get(feature)
+            assertEquals(CoreFeaturePath.NATIVE, selection.requested)
             assertEquals(CoreFeaturePath.NATIVE, selection.active)
             assertEquals(CoreFallbackReason.NONE, selection.reason)
             assertFalse(selection.isFallback)
         }
+    }
+
+    @Test
+    fun defaultsToCoreEnvelopeWhenProbePasses() {
+        val store = CoreCutoverStore(
+            MemoryStore(),
+            CoreCutoverAvailability(envelope = true),
+        )
+        store.snapshot().forEach { selection ->
+            if (selection.feature == CoreFeature.ENVELOPE) {
+                assertEquals(CoreFeaturePath.CORE, selection.requested)
+                assertEquals(CoreFeaturePath.CORE, selection.active)
+                assertEquals(CoreFallbackReason.NONE, selection.reason)
+                assertFalse(selection.isFallback)
+            } else {
+                assertEquals(CoreFeaturePath.NATIVE, selection.active)
+                assertEquals(CoreFallbackReason.NONE, selection.reason)
+                assertFalse(selection.isFallback)
+            }
+        }
+    }
+
+    @Test
+    fun fallsCoreEnvelopeBackWhenProbeFails() {
+        val store = CoreCutoverStore(MemoryStore())
+        val selection = store.get(CoreFeature.ENVELOPE)
+        assertEquals(CoreFeaturePath.CORE, selection.requested)
+        assertEquals(CoreFeaturePath.NATIVE, selection.active)
+        assertEquals(CoreFallbackReason.BINDING_UNAVAILABLE, selection.reason)
+        assertTrue(selection.isFallback)
     }
 
     @Test

@@ -638,6 +638,10 @@ internal object IntegrityCheckingUniffiLib {
     }
     external fun uniffi_airdesk_ffi_checksum_func_core_abi_version(
     ): Int
+    external fun uniffi_airdesk_ffi_checksum_func_core_adfp_decode(
+    ): Int
+    external fun uniffi_airdesk_ffi_checksum_func_core_adfp_encode(
+    ): Int
     external fun uniffi_airdesk_ffi_checksum_func_core_is_abi_compatible(
     ): Int
     external fun uniffi_airdesk_ffi_checksum_func_core_packed_movement_decode(
@@ -718,6 +722,10 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_airdesk_ffi_fn_func_core_abi_version(uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    external fun uniffi_airdesk_ffi_fn_func_core_adfp_decode(`data`: RustBuffer.ByValue,`nowEpochMillis`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_airdesk_ffi_fn_func_core_adfp_encode(`envelopeJson`: RustBuffer.ByValue,`nowEpochMillis`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_airdesk_ffi_fn_func_core_is_abi_compatible(`required`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun uniffi_airdesk_ffi_fn_func_core_packed_movement_decode(`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -850,6 +858,12 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_airdesk_ffi_checksum_func_core_abi_version() != 63971) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_airdesk_ffi_checksum_func_core_adfp_decode() != 61939) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_airdesk_ffi_checksum_func_core_adfp_encode() != 1831) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_airdesk_ffi_checksum_func_core_is_abi_compatible() != 2951) {
@@ -1128,6 +1142,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterULong: FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong {
+        return value.toULong()
+    }
+
+    override fun read(buf: ByteBuffer): ULong {
+        return lift(buf.getLong())
+    }
+
+    override fun lower(value: ULong): Long {
+        return value.toLong()
+    }
+
+    override fun allocationSize(value: ULong) = 8UL
+
+    override fun write(value: ULong, buf: ByteBuffer) {
+        buf.putLong(value.toLong())
     }
 }
 
@@ -2377,6 +2414,68 @@ public object FfiConverterTypeCoreSpake2PlusVerifierResponse: FfiConverterRustBu
 
 
 
+sealed class CoreAdfpException: kotlin.Exception() {
+    
+    class Invalid(
+        
+        val v1: kotlin.String
+        ) : CoreAdfpException() {
+        override val message
+            get() = "v1=${ v1 }"
+    }
+    
+
+    
+
+
+    companion object ErrorHandler : UniffiRustCallStatusErrorHandler<CoreAdfpException> {
+        override fun lift(error_buf: RustBuffer.ByValue): CoreAdfpException = FfiConverterTypeCoreAdfpError.lift(error_buf)
+    }
+
+    
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCoreAdfpError : FfiConverterRustBuffer<CoreAdfpException> {
+    override fun read(buf: ByteBuffer): CoreAdfpException {
+        
+
+        return when(buf.getInt()) {
+            1 -> CoreAdfpException.Invalid(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: CoreAdfpException): ULong {
+        return when(value) {
+            is CoreAdfpException.Invalid -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+    }
+
+    override fun write(value: CoreAdfpException, buf: ByteBuffer) {
+        when(value) {
+            is CoreAdfpException.Invalid -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+}
+
+
+
+
+
 sealed class CoreMovementException: kotlin.Exception() {
     
     class InvalidParameters(
@@ -2611,6 +2710,35 @@ public object FfiConverterTypeCoreSyncError : FfiConverterRustBuffer<CoreSyncExc
     UniffiLib.uniffi_airdesk_ffi_fn_func_core_abi_version(
     
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * Decode FlatBuffers ADFP envelope bytes into the shared fixture JSON schema.
+         */
+    @Throws(CoreAdfpException::class) fun `coreAdfpDecode`(`data`: kotlin.ByteArray, `nowEpochMillis`: kotlin.ULong): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CoreAdfpException) { _status ->
+    UniffiLib.uniffi_airdesk_ffi_fn_func_core_adfp_decode(
+    
+        FfiConverterByteArray.lower(`data`),FfiConverterULong.lower(`nowEpochMillis`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Encode a platform ADFP envelope (the shared fixture JSON schema) into
+         * FlatBuffers bytes with the shared core codec.
+         */
+    @Throws(CoreAdfpException::class) fun `coreAdfpEncode`(`envelopeJson`: kotlin.String, `nowEpochMillis`: kotlin.ULong): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(CoreAdfpException) { _status ->
+    UniffiLib.uniffi_airdesk_ffi_fn_func_core_adfp_encode(
+    
+        FfiConverterString.lower(`envelopeJson`),FfiConverterULong.lower(`nowEpochMillis`),_status)
 }
     )
     }

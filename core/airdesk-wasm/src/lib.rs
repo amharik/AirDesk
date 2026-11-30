@@ -4,6 +4,7 @@
 //! here. P3-07 exposes only a non-authoritative ABI smoke surface.
 
 use airdesk_protocol::movement::{OneEuroFilter, OneEuroParameters};
+use airdesk_protocol::{decode, encode_control, encode_input, AdfpEnvelope, AdfpPayload};
 use wasm_bindgen::prelude::*;
 
 pub use airdesk_core::{abi_version, is_abi_compatible, CORE_ABI_VERSION};
@@ -32,6 +33,30 @@ pub fn core_smoke_label() -> String {
 pub fn core_sync_merge_snapshots(local_json: &str, remote_json: &str) -> Result<String, JsValue> {
     airdesk_sync::merge_snapshots_json(local_json, remote_json)
         .map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Encode a platform ADFP envelope (the shared fixture JSON schema) into
+/// FlatBuffers bytes with the shared core codec.
+#[wasm_bindgen]
+pub fn core_adfp_encode(envelope_json: &str, now_epoch_millis: u64) -> Result<Vec<u8>, JsValue> {
+    let envelope: AdfpEnvelope = serde_json::from_str(envelope_json)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let encoded = match envelope.payload {
+        AdfpPayload::Input(event) => encode_input(&event, &envelope.header, now_epoch_millis),
+        AdfpPayload::Control(message) => {
+            encode_control(&message, &envelope.header, now_epoch_millis)
+        }
+    }
+    .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    Ok(encoded)
+}
+
+/// Decode FlatBuffers ADFP envelope bytes into the shared fixture JSON schema.
+#[wasm_bindgen]
+pub fn core_adfp_decode(data: Vec<u8>, now_epoch_millis: u64) -> Result<String, JsValue> {
+    let envelope =
+        decode(&data, now_epoch_millis).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    serde_json::to_string(&envelope).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
 /// Browser one-euro filter used only when the P3-08 movement flag selects core.

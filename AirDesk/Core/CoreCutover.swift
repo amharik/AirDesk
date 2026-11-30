@@ -70,12 +70,22 @@ enum CoreSyncSupport {
     static let isAvailable = true
 }
 
+enum CoreEnvelopeSupport {
+    static let isAvailable: Bool = {
+        let probe = """
+        {"header":{"messageId":"probe","senderDeviceId":"probe","senderRole":1,"expiresAt":"9223372036854775807"},"payloadType":"ControlMessage","payload":{"version":1,"type":0,"sessionId":"probe","generation":0,"seq":0,"timestamp":"0","width":0,"height":0}}
+        """
+        return ((try? coreAdfpEncode(envelopeJson: probe, nowEpochMillis: 0)) != nil)
+    }()
+}
+
 enum CoreCutoverPolicy {
     static func resolve(
         feature: CoreFeature,
         requested: CoreFeaturePath,
         movementAvailable: Bool = CoreMovementSupport.isAvailable,
-        syncAvailable: Bool = CoreSyncSupport.isAvailable
+        syncAvailable: Bool = CoreSyncSupport.isAvailable,
+        envelopeAvailable: Bool = CoreEnvelopeSupport.isAvailable
     ) -> CoreFeatureSelection {
         guard requested == .core else {
             return CoreFeatureSelection(
@@ -98,8 +108,8 @@ enum CoreCutoverPolicy {
             return CoreFeatureSelection(
                 feature: feature,
                 requested: requested,
-                active: .native,
-                reason: .bindingUnavailable
+                active: envelopeAvailable ? .core : .native,
+                reason: envelopeAvailable ? .none : .bindingUnavailable
             )
         case .pairing:
             return CoreFeatureSelection(

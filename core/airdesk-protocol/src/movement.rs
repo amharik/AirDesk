@@ -106,8 +106,7 @@ fn read_u32(data: &[u8], offset: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const FIXTURE_HEX: &str = "a52407002a0000000000803e0000403f";
+    use serde_json::Value;
 
     fn hex(value: &str) -> Vec<u8> {
         (0..value.len())
@@ -116,33 +115,63 @@ mod tests {
             .collect()
     }
 
+    fn shared_fixtures() -> Vec<Value> {
+        serde_json::from_str(include_str!("../../../protocol/fixtures/movement-v12.json"))
+            .expect("shared movement fixtures parse")
+    }
+
+    fn fixture_bytes(fixture: &Value) -> Vec<u8> {
+        hex(fixture["hex"].as_str().expect("fixture hex"))
+    }
+
+    fn modifier_mask(names: &[Value]) -> u8 {
+        names
+            .iter()
+            .map(|name| match name.as_str() {
+                Some("shift") => MODIFIER_SHIFT,
+                Some("option") => MODIFIER_OPTION,
+                Some("command") => MODIFIER_COMMAND,
+                other => panic!("unsupported fixture modifier {other:?}"),
+            })
+            .fold(0u8, |mask, bit| mask | bit)
+    }
+
     #[test]
     fn shared_fixture_decodes() {
-        let frame = PackedMovementFrame::decode(&hex(FIXTURE_HEX)).unwrap();
-        assert_eq!(
-            frame,
-            PackedMovementFrame {
-                lease_epoch_low: 7,
-                seq: 42,
-                x: 0.25,
-                y: 0.75,
-                button_mask: 1,
-                modifiers: MODIFIER_SHIFT,
-            }
-        );
+        for fixture in shared_fixtures() {
+            let expected = &fixture["expected"];
+            let frame = PackedMovementFrame::decode(&fixture_bytes(&fixture)).unwrap();
+            assert_eq!(
+                frame,
+                PackedMovementFrame {
+                    lease_epoch_low: u16::try_from(
+                        expected["leaseEpochLow"].as_u64().expect("leaseEpochLow")
+                    )
+                    .unwrap(),
+                    seq: u32::try_from(expected["seq"].as_u64().expect("seq")).unwrap(),
+                    x: expected["x"].as_f64().expect("x") as f32,
+                    y: expected["y"].as_f64().expect("y") as f32,
+                    button_mask: u8::try_from(expected["buttonMask"].as_u64().expect("buttonMask"))
+                        .unwrap(),
+                    modifiers: modifier_mask(expected["modifiers"].as_array().expect("modifiers")),
+                }
+            );
+        }
     }
 
     #[test]
     fn fixture_round_trips_byte_for_byte() {
-        let bytes = hex(FIXTURE_HEX);
-        assert_eq!(
-            PackedMovementFrame::decode(&bytes)
-                .unwrap()
-                .encode()
-                .unwrap()
-                .as_slice(),
-            bytes.as_slice()
-        );
+        for fixture in shared_fixtures() {
+            let bytes = fixture_bytes(&fixture);
+            assert_eq!(
+                PackedMovementFrame::decode(&bytes)
+                    .unwrap()
+                    .encode()
+                    .unwrap()
+                    .as_slice(),
+                bytes.as_slice()
+            );
+        }
     }
 
     #[test]
@@ -152,14 +181,15 @@ mod tests {
             Err(PackedMovementError::InvalidMagic)
         );
 
-        let mut edge = hex(FIXTURE_HEX);
+        let base = fixture_bytes(&shared_fixtures()[0]);
+        let mut edge = base.clone();
         edge[1] = 0b01;
         assert_eq!(
             PackedMovementFrame::decode(&edge),
             Err(PackedMovementError::EdgeNotAllowed)
         );
 
-        let mut coordinates = hex(FIXTURE_HEX);
+        let mut coordinates = base;
         coordinates[8..12].copy_from_slice(&2.0_f32.to_bits().to_le_bytes());
         assert_eq!(
             PackedMovementFrame::decode(&coordinates),

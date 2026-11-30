@@ -1,6 +1,7 @@
 package com.airdesk.android.core
 
 import com.airdesk.android.pairing.KeyValueStore
+import com.airdesk.core.coreAdfpEncode
 
 enum class CoreFeature(val storageKey: String, val label: String) {
     MOVEMENT("airdesk.core.movement", "Pointer movement"),
@@ -40,6 +41,16 @@ data class CoreCutoverAvailability(
     val sync: Boolean = false,
 )
 
+object CoreEnvelopeSupport {
+    val isAvailable: Boolean by lazy {
+        runCatching { coreAdfpEncode(PROBE_ENVELOPE_JSON, 0uL) }.isSuccess
+    }
+
+    private const val PROBE_ENVELOPE_JSON =
+        """{"header":{"messageId":"probe","senderDeviceId":"probe","senderRole":1,"expiresAt":"9223372036854775807"},""" +
+            """"payloadType":"ControlMessage","payload":{"version":1,"type":0,"sessionId":"probe","generation":0,"seq":0,"timestamp":"0","width":0,"height":0}}"""
+}
+
 object CoreCutoverPolicy {
     fun resolve(
         feature: CoreFeature,
@@ -52,7 +63,7 @@ object CoreCutoverPolicy {
         val reason = when (feature) {
             CoreFeature.MOVEMENT ->
                 if (availability.movement) null else CoreFallbackReason.BINDING_UNAVAILABLE
-            CoreFeature.ENVELOPE -> CoreFallbackReason.BINDING_UNAVAILABLE
+            CoreFeature.ENVELOPE -> if (availability.envelope) null else CoreFallbackReason.BINDING_UNAVAILABLE
             CoreFeature.PAIRING -> CoreFallbackReason.INDEPENDENT_REVIEW_REQUIRED
             CoreFeature.SYNC -> CoreFallbackReason.FIXTURE_MIGRATION_PENDING
         }
@@ -72,7 +83,7 @@ class CoreCutoverStore(
     private val requested = CoreFeature.entries.associateWith { feature ->
         store.getString(feature.storageKey)
             ?.let { value -> CoreFeaturePath.entries.firstOrNull { it.storageValue == value } }
-            ?: CoreFeaturePath.NATIVE
+            ?: if (feature == CoreFeature.ENVELOPE) CoreFeaturePath.CORE else CoreFeaturePath.NATIVE
     }.toMutableMap()
 
     fun get(feature: CoreFeature): CoreFeatureSelection =
