@@ -136,6 +136,7 @@
         '<button type="button" class="gesture-dismiss" aria-label="Got it">Got it</button>' +
       '</div>';
     document.body.appendChild(overlay);
+    if (!force) savePreference('gesture-tutorial', 'seen');
     overlay.querySelector('.gesture-dismiss').addEventListener('click', function () {
       overlay.remove();
       savePreference('gesture-tutorial', 'done');
@@ -1817,7 +1818,13 @@
       AD.ready();
       AD.viewport(window.innerWidth, window.innerHeight);
       AD.state('shell.ready');
-      if (gesturesRequested) showGestureTutorial(false);
+      var tutorialState = loadPreference('gesture-tutorial', '');
+      if (
+        (gesturesRequested && tutorialState !== 'done') ||
+        (!window.AIRDESK_UITEST_PROBE && tutorialState === '')
+      ) {
+        showGestureTutorial(false);
+      }
     }
 
     if (window.AirDeskKernel) {
