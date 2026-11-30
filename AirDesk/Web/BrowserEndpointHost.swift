@@ -4,6 +4,7 @@ import OSLog
 
 struct BrowserEndpointHostConfiguration: Sendable {
     static let defaultPath = "/endpoint"
+    static let defaultPairingPath = "/pairing"
 
     var path: String
     var port: UInt16
@@ -14,6 +15,7 @@ struct BrowserEndpointHostConfiguration: Sendable {
     var heartbeatTimeout: TimeInterval
     var handshakeTimeout: TimeInterval
     var maximumMessageBytes: Int
+    var pairingPath: String?
 
     init(
         token: String,
@@ -24,7 +26,8 @@ struct BrowserEndpointHostConfiguration: Sendable {
         heartbeatInterval: TimeInterval = 15,
         heartbeatTimeout: TimeInterval = 45,
         handshakeTimeout: TimeInterval = 10,
-        maximumMessageBytes: Int = 64 * 1024
+        maximumMessageBytes: Int = 64 * 1024,
+        pairingPath: String? = BrowserEndpointHostConfiguration.defaultPairingPath
     ) {
         self.token = token
         self.tokenExpiresAt = tokenExpiresAt
@@ -35,6 +38,7 @@ struct BrowserEndpointHostConfiguration: Sendable {
         self.heartbeatTimeout = heartbeatTimeout
         self.handshakeTimeout = handshakeTimeout
         self.maximumMessageBytes = maximumMessageBytes
+        self.pairingPath = pairingPath
     }
 }
 
@@ -160,7 +164,8 @@ final class BrowserEndpointHost: @unchecked Sendable {
             path: configuration.path,
             token: configuration.token,
             tokenExpiresAt: configuration.tokenExpiresAt,
-            allowedOrigin: origin
+            allowedOrigin: origin,
+            pairingPath: configuration.pairingPath
         )
     }
 
@@ -384,6 +389,21 @@ final class BrowserEndpointHost: @unchecked Sendable {
         return delivered
     }
 
+    private func relayPairingSignal(from connectionId: UUID, text: String) {
+        guard !text.isEmpty,
+              text.utf8.count <= 64 * 1024 else {
+            return
+        }
+        stateLock.lock()
+        let targets = connections.compactMap { key, connection in
+            key != connectionId && activeRegistrations[key] == nil ? connection : nil
+        }
+        stateLock.unlock()
+        for connection in snapshot {
+            connection.sendText(text)
+        }
+    }
+
     deinit {
         listener?.cancel()
         stateLock.lock()
@@ -427,6 +447,9 @@ final class BrowserEndpointHost: @unchecked Sendable {
             },
             closed: { [weak self] id in
                 self?.closed(connectionId: id)
+            },
+            pairingRelay: { [weak self] id, text in
+                self?.relayPairingSignal(from: id, text: text)
             }
         )
 
@@ -578,6 +601,7 @@ private final class BrowserEndpointConnection: @unchecked Sendable {
     private let registerHandler: (UUID, BrowserEndpointDisplayState) -> BrowserEndpointRegistrationResult
     private let updateHandler: (UUID, BrowserEndpointMessageKind, BrowserEndpointDisplayState) -> BrowserEndpointRegistrationFailure?
     private let closedHandler: (UUID) -> Void
+    private let pairingRelay: ((UUID, String) -> Void)?
 
     private var phase: Phase = .handshake
     private var headerBuffer = Data()
@@ -599,7 +623,8 @@ private final class BrowserEndpointConnection: @unchecked Sendable {
         queue: DispatchQueue,
         register: @escaping (UUID, BrowserEndpointDisplayState) -> BrowserEndpointRegistrationResult,
         update: @escaping (UUID, BrowserEndpointMessageKind, BrowserEndpointDisplayState) -> BrowserEndpointRegistrationFailure?,
-        closed: @escaping (UUID) -> Void
+        closed: @escaping (UUID) -> Void,
+        pairingRelay: ((UUID, String) -> Void)? = nil
     ) {
         self.id = id
         self.connection = connection
@@ -609,6 +634,7 @@ private final class BrowserEndpointConnection: @unchecked Sendable {
         self.registerHandler = register
         self.updateHandler = update
         self.closedHandler = closed
+        self.pairingRelay = pairingRelay
     }
 
     func start() {
@@ -692,7 +718,40 @@ private final class BrowserEndpointConnection: @unchecked Sendable {
 
     private func accept(_ handshake: BrowserEndpointHandshake, leftover: Data) {
         guard phase == .handshake else { return }
+        if handshake.isPairing {
+            acceptPairing(handshake, leftover: leftover)
+            return
+        }
         phase = .awaitingRegistration
+        cancelHandshakeTimer()
+        let response = handshake.acceptResponseData()
+        connection.send(content: response, completion: .contentProcessed { [weak self] error in
+            guard let self, !self.isClosed else { return }
+            if error != nil {
+                self.teardown()
+                return
+            }
+            self.startHeartbeat()
+            if !leftover.isEmpty {
+                self.frameBuffer.append(leftover)
+            }
+            do {
+                try self.processFrameBuffer()
+            } catch let frameError as BrowserEndpointFrameError {
+                self.failFrame(frameError)
+                return
+            } catch {
+                self.failFrame(.protocolViolation("Invalid WebSocket frame."))
+                return
+            }
+            if !self.isClosed {
+                self.receiveFrames()
+            }
+        })
+    }
+
+    private func acceptPairing(_ handshake: BrowserEndpointHandshake, leftover: Data) {
+        phase = .registered
         cancelHandshakeTimer()
         let response = handshake.acceptResponseData()
         connection.send(content: response, completion: .contentProcessed { [weak self] error in
@@ -834,6 +893,14 @@ private final class BrowserEndpointConnection: @unchecked Sendable {
     }
 
     private func handleText(_ data: Data) {
+        if phase == .registered, registration == nil {
+            guard let text = String(data: data, encoding: .utf8) else {
+                sendCloseAndCancel(code: 1003, reason: "pairing signal must be text")
+                return
+            }
+            pairingRelay?(id, text)
+            return
+        }
         let message: BrowserEndpointMessage
         do {
             message = try BrowserEndpointMessageCodec.parse(data)

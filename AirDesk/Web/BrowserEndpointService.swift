@@ -38,6 +38,7 @@ final class BrowserEndpointService: ObservableObject {
 
     @Published private(set) var state: State = .stopped
     @Published private(set) var endpointURL: URL?
+    @Published private(set) var pairingURL: URL?
     @Published private(set) var presentationURL: URL?
     @Published private(set) var lastError: String?
     @Published private(set) var registeredDisplayCount = 0
@@ -109,6 +110,11 @@ final class BrowserEndpointService: ObservableObject {
                     displaySessionId: displaySessionId
                 )
             }
+            let pairingURL = try Self.makePairingURL(
+                address: address,
+                token: token,
+                pairingPath: configuration.pairingPath
+            )
             host.onDisplayRegistered = { [weak self, weak host] _ in
                 Task { @MainActor [weak self, weak host] in
                     guard let self, let host, self.host === host else { return }
@@ -124,6 +130,7 @@ final class BrowserEndpointService: ObservableObject {
             self.host = host
             self.workspaceId = resolvedWorkspaceId
             self.endpointURL = endpointURL
+            self.pairingURL = pairingURL
             self.presentationURL = presentationURL
             state = .running
         } catch {
@@ -134,6 +141,7 @@ final class BrowserEndpointService: ObservableObject {
             registeredDisplayCount = 0
             surfaceRevision = 0
             endpointURL = nil
+            pairingURL = nil
             presentationURL = nil
             lastError = error.localizedDescription
             state = .failed(error.localizedDescription)
@@ -149,6 +157,7 @@ final class BrowserEndpointService: ObservableObject {
         registeredDisplayCount = 0
         surfaceRevision = 0
         endpointURL = nil
+        pairingURL = nil
         presentationURL = nil
         lastError = nil
         state = .stopped
@@ -265,6 +274,26 @@ final class BrowserEndpointService: ObservableObject {
         components.path = address.path
         components.queryItems = [URLQueryItem(name: "token", value: token)]
         return components.url
+    }
+
+    private static func makePairingURL(
+        address: BrowserEndpointHostAddress,
+        token: String,
+        pairingPath: String?
+    ) throws -> URL {
+        guard let pairingPath, !pairingPath.isEmpty else {
+            throw BrowserEndpointHostError.invalidConfiguration("pairing URL")
+        }
+        var components = URLComponents()
+        components.scheme = "ws"
+        components.host = address.host
+        components.port = Int(address.port)
+        components.path = pairingPath
+        components.queryItems = [URLQueryItem(name: "token", value: token)]
+        guard let url = components.url else {
+            throw BrowserEndpointHostError.invalidConfiguration("pairing URL")
+        }
+        return url
     }
 
     private static func makePresentationURL(
