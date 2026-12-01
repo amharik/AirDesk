@@ -167,7 +167,7 @@ scripts/check-core.sh
 scripts/ci-ios.sh
 protocol/check.sh
 cd web && deno run --allow-all node_modules/vitest/vitest.mjs run
-cargo test --manifest-path protocol/rust/Cargo.toml
+cargo test --manifest-path core/Cargo.toml --workspace
 scripts/research/run-transport.sh
 scripts/research/run-transport.sh --scenario research/scenarios/loopback-websocket-baseline.json --payload-bytes 1024
 scripts/research/run-transport.sh --scenario research/scenarios/webtransport-baseline.json --payload-bytes 1024

@@ -17,49 +17,12 @@ class AdfpEnvelopeFixtureTest {
     private val now = root.getValue("nowEpochMillis").jsonPrimitive.content.toULong()
     private val cases = root.getValue("cases").jsonArray
     private val hex = HexFormat.of()
+    private val unavailableCore = object : AdfpEnvelopeCoreBridge {
+        override fun encode(envelopeJson: String, nowEpochMillis: ULong): ByteArray =
+            throw IllegalStateException("core unavailable")
 
-    @Test
-    fun inputFixtureDecodesAndReencodes() {
-        val bytes = caseBytes("input-key-down")
-        val decoded = session.decode(IrohFabricChannel.INPUT_EDGES, bytes, now)
-            as AdfpSessionPayload.Input
-        val header = session.decodeHeader(bytes, now)
-
-        assertEquals("message-1", header.messageId)
-        assertEquals("device-controller-1", header.senderDeviceId)
-        assertEquals(4_102_444_800_000UL, header.expiresAtEpochMillis)
-        assertEquals("session-1", decoded.event.sessionId)
-        assertEquals(6u.toUByte(), decoded.event.type)
-        assertEquals(7u, decoded.event.generation)
-        assertEquals(42u, decoded.event.seq)
-        assertEquals(1_700_000_000_123UL, decoded.event.timestamp)
-        assertEquals("a", decoded.event.key)
-        assertEquals("KeyA", decoded.event.code)
-        assertEquals(listOf("Shift"), decoded.event.modifiers)
-        assertEquals("window-1", decoded.event.target)
-
-        val actual = session.encode(IrohFabricChannel.INPUT_EDGES, decoded, header)
-        assertEquals(decoded, session.decode(IrohFabricChannel.INPUT_EDGES, actual, now))
-        assertEquals(header, session.decodeHeader(actual, now))
-    }
-
-    @Test
-    fun controlFixtureDecodesAndReencodes() {
-        val bytes = caseBytes("control-notice")
-        val decoded = session.decode(IrohFabricChannel.CONTROL, bytes, now)
-            as AdfpSessionPayload.Control
-        val header = session.decodeHeader(bytes, now)
-
-        assertEquals("session-1", decoded.message.sessionId)
-        assertEquals(3u.toUByte(), decoded.message.type)
-        assertEquals(43u, decoded.message.seq)
-        assertEquals(1_700_000_000_124UL, decoded.message.timestamp)
-        assertEquals("connected", decoded.message.message)
-        assertEquals("focus", decoded.message.action)
-
-        val actual = session.encode(IrohFabricChannel.CONTROL, decoded, header)
-        assertEquals(decoded, session.decode(IrohFabricChannel.CONTROL, actual, now))
-        assertEquals(header, session.decodeHeader(actual, now))
+        override fun decode(data: ByteArray, nowEpochMillis: ULong): String =
+            throw IllegalStateException("core unavailable")
     }
 
     @Test
@@ -69,7 +32,7 @@ class AdfpEnvelopeFixtureTest {
             val entry = item.jsonObject
             val bytes = hex.parseHex(entry.getValue("hex").jsonPrimitive.content)
             val error = assertThrows(AdfpException::class.java) {
-                session.decode(IrohFabricChannel.INPUT_EDGES, bytes, now)
+                session.decode(IrohFabricChannel.INPUT_EDGES, bytes, now, unavailableCore)
             }
             when (entry.getValue("name").jsonPrimitive.content) {
                 "wrong-file-identifier" ->

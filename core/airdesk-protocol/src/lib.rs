@@ -1,7 +1,7 @@
 //! Shared ADFP wire constants, packed input codecs and movement filtering.
 //!
-//! The legacy `protocol/rust` crate re-exports these items so existing callers
-//! keep their import paths while the implementation moves into the shared core.
+//! The legacy `protocol/rust` compatibility shim was removed in P3-09; callers
+//! depend on this crate directly.
 
 #[allow(clippy::all, clippy::pedantic, clippy::nursery)]
 pub mod generated {

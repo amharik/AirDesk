@@ -1,6 +1,7 @@
 package com.airdesk.android.protocol
 
 import AirDesk.Protocol.SenderRole
+import com.airdesk.android.core.AdfpEnvelopeCoreBridge
 import com.airdesk.android.fabric.IrohFabricChannel
 import java.io.File
 import java.util.HexFormat
@@ -204,8 +205,15 @@ class ResourceCompoundCodecTest {
             ),
         )
 
-        val encoded = session.encode(payload, header)
-        val decoded = session.decode(IrohFabricChannel.RESOURCE, encoded)
+        val core = object : AdfpEnvelopeCoreBridge {
+            override fun encode(envelopeJson: String, nowEpochMillis: ULong): ByteArray =
+                throw IllegalStateException("core unavailable")
+
+            override fun decode(data: ByteArray, nowEpochMillis: ULong): String =
+                throw IllegalStateException("core unavailable")
+        }
+        val encoded = session.encode(payload, header, core)
+        val decoded = session.decode(IrohFabricChannel.RESOURCE, encoded, core = core)
             as AdfpSessionPayload.Resource
         val result = (decoded.rpc.payload as AdfpResourcePayload.CompoundResult).result
 

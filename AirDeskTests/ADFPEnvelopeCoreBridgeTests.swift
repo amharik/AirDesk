@@ -141,20 +141,17 @@ final class ADFPEnvelopeCoreBridgeTests: XCTestCase {
         XCTAssertEqual(try ADFPEnvelopeJSON.parseEnvelope(routedControl.single()!).payloadType, "ControlMessage")
     }
 
-    func testCodecEncodeFallsBackToNativeWhenTheCoreBridgeFails() throws {
-        let event = fixtureInputEvent()
-        let encoded = try ADFPEnvelopeCodec.encodeInput(event, header: header, core: FailingBridge())
-        let decoded = try ADFPEnvelopeCodec.decode(encoded)
-        guard case .input(let roundTripped) = decoded.payload else {
-            return XCTFail("expected input payload")
+    func testCodecEncodeRejectsInputWhenTheCoreBridgeFails() throws {
+        XCTAssertThrowsError(
+            try ADFPEnvelopeCodec.encodeInput(fixtureInputEvent(), header: header, core: FailingBridge())
+        ) { error in
+            XCTAssertTrue(error is ADFPEnvelopeCoreBridgeError)
         }
-        XCTAssertEqual(roundTripped, event)
-        XCTAssertEqual(decoded.header, header)
     }
 
-    func testCodecDecodePrefersTheCoreBridgeAndFallsBackWhenItFails() throws {
+    func testCodecDecodeRoutesThroughTheCoreBridgeAndRejectsWhenItFails() throws {
         let event = fixtureInputEvent()
-        let native = try ADFPEnvelopeCodec.encodeInput(event, header: header)
+        let native = try ADFPEnvelopeCodec.encodeInput(event, header: header, core: NativeADFPEnvelopeCoreBridge())
         let decodedJSON = try ADFPEnvelopeJSON.inputEnvelopeJSON(event, header: header)
         let core = StubBridge(responseJSON: decodedJSON)
 
@@ -164,24 +161,20 @@ final class ADFPEnvelopeCoreBridgeTests: XCTestCase {
         }
         XCTAssertEqual(coreEvent, event)
 
-        let viaNative = try ADFPEnvelopeCodec.decode(native, core: FailingBridge())
-        guard case .input(let nativeEvent) = viaNative.payload else {
-            return XCTFail("expected input payload")
+        XCTAssertThrowsError(try ADFPEnvelopeCodec.decode(native, core: FailingBridge())) { error in
+            XCTAssertTrue(error is ADFPEnvelopeCoreBridgeError)
         }
-        XCTAssertEqual(nativeEvent, event)
     }
 
-    func testCodecDecodeFallsBackForNonEnvelopeCorePayloadTypes() throws {
+    func testCodecDecodeRejectsUnsupportedCorePayloadTypes() throws {
         let event = fixtureInputEvent()
-        let native = try ADFPEnvelopeCodec.encodeInput(event, header: header)
-        let foreign = "{\"header\":{},\"payloadType\":\"DisplaySession\",\"payload\":{}}"
+        let native = try ADFPEnvelopeCodec.encodeInput(event, header: header, core: NativeADFPEnvelopeCoreBridge())
+        let foreign = "{\"payloadType\":\"DisplaySession\",\"payload\":{}}"
         let core = StubBridge(responseJSON: foreign)
 
-        let decoded = try ADFPEnvelopeCodec.decode(native, core: core)
-        guard case .input(let nativeEvent) = decoded.payload else {
-            return XCTFail("expected input payload")
+        XCTAssertThrowsError(try ADFPEnvelopeCodec.decode(native, core: core)) { error in
+            XCTAssertEqual(error as? ADFPEnvelopeError, .headerMissing)
         }
-        XCTAssertEqual(nativeEvent, event)
     }
 
     private func fixtureInputEvent() -> InputEvent {

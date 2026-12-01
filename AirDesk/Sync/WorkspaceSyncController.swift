@@ -19,14 +19,12 @@ final class WorkspaceSyncController {
     let session: WorkspaceSyncSession
 
     private let host: WorkspaceHost
-    private let backend: CoreFeaturePath
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
-    init(session: WorkspaceSyncSession, host: WorkspaceHost, backend: CoreFeaturePath = .native) {
+    init(session: WorkspaceSyncSession, host: WorkspaceHost) {
         self.session = session
         self.host = host
-        self.backend = backend
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         self.encoder = encoder
@@ -75,11 +73,7 @@ final class WorkspaceSyncController {
         }
 
         let local = try manifest.syncSnapshot()
-        let result = WorkspaceSyncMerge.mergeSnapshots(
-            local: local,
-            remote: remote,
-            backend: backend
-        )
+        let result = try WorkspaceSyncMerge.mergeSnapshots(local: local, remote: remote)
 
         guard result.status == .applied else {
             if result.status != .rejected {

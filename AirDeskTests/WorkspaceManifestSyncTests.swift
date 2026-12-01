@@ -38,7 +38,7 @@ final class WorkspaceManifestSyncTests: XCTestCase {
         remoteSnapshot.workspaceSeq = 8
         remoteSnapshot.revision = 8
 
-        let merged = WorkspaceSyncMerge.mergeSnapshots(local: localSnapshot, remote: remoteSnapshot)
+        let merged = try WorkspaceSyncMerge.mergeSnapshots(local: localSnapshot, remote: remoteSnapshot)
         XCTAssertEqual(merged.status, .applied)
         let applied = try WorkspaceManifest.applying(merged.snapshot, to: local)
         XCTAssertEqual(applied.metadata.name, "remote")

@@ -11,6 +11,13 @@ import org.junit.Test
 
 class AdfpFabricSessionTest {
     private val session = AdfpFabricSession()
+    private val core = object : AdfpEnvelopeCoreBridge {
+        override fun encode(envelopeJson: String, nowEpochMillis: ULong): ByteArray =
+            envelopeJson.toByteArray()
+
+        override fun decode(data: ByteArray, nowEpochMillis: ULong): String =
+            data.toString(Charsets.UTF_8)
+    }
     private val header = AdfpControlHeader(
         messageId = "message-1",
         senderDeviceId = "ad-device:" + "a".repeat(64),
@@ -39,12 +46,11 @@ class AdfpFabricSessionTest {
         )
         val payload = AdfpSessionPayload.Input(event)
 
-        val bytes = session.encode(payload, header)
-        val decoded = session.decode(IrohFabricChannel.INPUT_EDGES, bytes)
+        val bytes = session.encode(payload, header, core)
+        val decoded = session.decode(IrohFabricChannel.INPUT_EDGES, bytes, core = core)
 
         assertEquals(IrohFabricChannel.INPUT_EDGES, session.channelFor(payload))
         assertEquals(payload, decoded)
-        assertEquals(header, session.decodeHeader(bytes))
     }
 
     @Test
@@ -61,10 +67,10 @@ class AdfpFabricSessionTest {
                 code = "ok",
             ),
         )
-        val bytes = session.encode(IrohFabricChannel.DISPLAY, payload, header)
+        val bytes = session.encode(IrohFabricChannel.DISPLAY, payload, header, core)
 
-        assertEquals(payload, session.decode(IrohFabricChannel.CONTROL, bytes))
-        assertEquals(payload, session.decode(IrohFabricChannel.DISPLAY, bytes))
+        assertEquals(payload, session.decode(IrohFabricChannel.CONTROL, bytes, core = core))
+        assertEquals(payload, session.decode(IrohFabricChannel.DISPLAY, bytes, core = core))
     }
 
     @Test
@@ -84,8 +90,8 @@ class AdfpFabricSessionTest {
             ),
         )
 
-        val bytes = session.encode(payload, header)
-        val decoded = session.decode(IrohFabricChannel.DISPLAY, bytes)
+        val bytes = session.encode(payload, header, core)
+        val decoded = session.decode(IrohFabricChannel.DISPLAY, bytes, core = core)
 
         assertEquals(payload, decoded)
     }
@@ -104,8 +110,8 @@ class AdfpFabricSessionTest {
             ),
         )
 
-        val bytes = session.encode(payload, header)
-        val decoded = session.decode(IrohFabricChannel.SYNC, bytes) as AdfpSessionPayload.Sync
+        val bytes = session.encode(payload, header, core)
+        val decoded = session.decode(IrohFabricChannel.SYNC, bytes, core = core) as AdfpSessionPayload.Sync
 
         assertEquals(payload.record.workspaceId, decoded.record.workspaceId)
         assertEquals(payload.record.recordId, decoded.record.recordId)
@@ -136,11 +142,13 @@ class AdfpFabricSessionTest {
 
         val decodedRead = session.decode(
             IrohFabricChannel.RESOURCE,
-            session.encode(read, header),
+            session.encode(read, header, core),
+            core = core,
         ) as AdfpSessionPayload.Resource
         val decodedWalk = session.decode(
             IrohFabricChannel.RESOURCE,
-            session.encode(walk, header),
+            session.encode(walk, header, core),
+            core = core,
         ) as AdfpSessionPayload.Resource
 
         assertArrayEquals(
@@ -157,7 +165,7 @@ class AdfpFabricSessionTest {
         )
 
         val error = assertThrows(AdfpException::class.java) {
-            session.encode(IrohFabricChannel.CONTROL, payload, header)
+            session.encode(IrohFabricChannel.CONTROL, payload, header, core)
         }
 
         assertEquals(AdfpError.UNSUPPORTED_PAYLOAD, error.reason)
@@ -168,10 +176,11 @@ class AdfpFabricSessionTest {
         val bytes = session.encode(
             AdfpSessionPayload.Input(AdfpInputEvent(type = 1u, sessionId = "session-1")),
             header,
+            core,
         )
 
         val error = assertThrows(AdfpException::class.java) {
-            session.decode(IrohFabricChannel.RESOURCE, bytes)
+            session.decode(IrohFabricChannel.RESOURCE, bytes, core = core)
         }
 
         assertEquals(AdfpError.UNSUPPORTED_PAYLOAD, error.reason)
@@ -190,15 +199,16 @@ class AdfpFabricSessionTest {
                 payloadHash = byteArrayOf(),
             ),
         )
-        val bytes = session.encode(payload, header)
+        val bytes = session.encode(payload, header, core)
         val dispatched = session.dispatch(
             FabricIncoming.Reliable(IrohFabricChannel.SYNC, bytes),
+            core = core,
         ) as AdfpSessionPayload.Sync
 
         assertEquals(payload.record.recordId, dispatched.record.recordId)
         assertEquals(payload.record.seq, dispatched.record.seq)
         assertArrayEquals(payload.record.payloadHash, dispatched.record.payloadHash)
-        assertEquals(null, session.dispatch(FabricIncoming.Movement(ByteArray(16))))
+        assertEquals(null, session.dispatch(FabricIncoming.Movement(ByteArray(16)), core = core))
     }
 
     @Test

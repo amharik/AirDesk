@@ -140,18 +140,16 @@ enum CoreCutoverPolicy {
 
 final class AdaptivePointerFilter: @unchecked Sendable {
     private let parameters: OneEuroFilterParameters
-    private var native: OneEuroFilter
     private var core: CoreOneEuroFilter?
     private(set) var backend: CoreFeaturePath
     private(set) var didFallback = false
 
     init(
-        backend: CoreFeaturePath = .native,
+        backend: CoreFeaturePath = .core,
         parameters: OneEuroFilterParameters = .pointer
     ) {
         self.parameters = parameters
         self.backend = backend
-        self.native = OneEuroFilter(parameters: parameters)
         self.core = Self.makeCoreFilter(parameters: parameters)
     }
 
@@ -165,7 +163,6 @@ final class AdaptivePointerFilter: @unchecked Sendable {
     }
 
     func reset() {
-        native.reset()
         try? core?.reset()
         didFallback = false
     }
@@ -178,7 +175,7 @@ final class AdaptivePointerFilter: @unchecked Sendable {
         if backend == .core {
             didFallback = true
         }
-        return native.filter(x: x, y: y, timestamp: timestamp)
+        return (x, y)
     }
 
     private static func makeCoreFilter(

@@ -75,12 +75,14 @@ translates `lww`/`append-log` values into operations, and emits the existing
 platform-shaped apply result. Manual fields remain explicit conflicts.
 
 UniFFI exposes `coreSyncMergeSnapshots` and WASM exposes
-`core_sync_merge_snapshots`. iOS routes `WorkspaceSyncMerge.mergeSnapshots`
-through the core when the sync flag selects it and falls back to native on a
-binding error or when field-by-field apply hooks are required. Web exposes an
-optional `WorkspaceSyncCoreBridge` with the same fallback. Android has no
-workspace sync runtime, so only its generated binding changes. Native
-implementations remain until P3-09 proves equivalence and one release rollback.
+`core_sync_merge_snapshots`. iOS `WorkspaceSyncMerge.mergeSnapshots` is
+core-only as of P3-09 (2026-12-01, owner-approved rollback tag
+`mvp-p4-11-2026-11-13`): the native merge engine, registry, apply hooks and
+offline queue were deleted, and a core binding failure now surfaces as a thrown
+error instead of a native fallback. Web exposes an optional
+`WorkspaceSyncCoreBridge` with the same fallback and keeps its native merge
+until its product loaders wire the WASM bridge. Android has no workspace sync
+runtime, so only its generated binding changes.
 
 ## Consequences
 
@@ -114,9 +116,10 @@ implementations remain until P3-09 proves equivalence and one release rollback.
 - Core `fmt`, `clippy -D warnings` and locked tests pass.
 - Platform cutover additionally requires UniFFI/WASM sync exports,
   cross-language fixture parity and a rollback path. The exports, shared
-  snapshot facade, fixture and iOS/web flag paths now exist with native
-  fallback. Android has no workspace sync runtime, the translation layer is
-  still temporary, and P3-09 removal remains gated on one release rollback.
+  snapshot facade and fixture exist, and the iOS native merge was removed under
+  the owner-approved P3-09 gates (2026-12-01). Android has no workspace sync
+  runtime, the translation layer is still temporary, and web retains native
+  fallback until its product loaders wire the WASM bridge.
 
 ## Out of scope
 
