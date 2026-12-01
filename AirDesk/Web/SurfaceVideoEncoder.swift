@@ -47,7 +47,7 @@ final class VideoToolboxSurfaceEncoder: SurfaceVideoEncoderEngine, @unchecked Se
 
         var properties: [CFString: Any] = [:]
         if keyFrame {
-            properties[kVTEncodeFrameOptionKey_ForceKeyFrame] = CFBoolean(true)
+            properties[kVTEncodeFrameOptionKey_ForceKeyFrame] = kCFBooleanTrue
         }
         let time = CMTime(value: CMTimeValue(timestampMicros), timescale: 1_000_000)
         let status = VTCompressionSessionEncodeFrame(
@@ -79,7 +79,7 @@ final class VideoToolboxSurfaceEncoder: SurfaceVideoEncoderEngine, @unchecked Se
         session = nil
         lock.unlock()
         guard let currentSession else { return }
-        VTCompressionSessionEndCompressionSession(currentSession)
+        VTCompressionSessionInvalidate(currentSession)
     }
 
     private func lockedSession() -> VTCompressionSession? {
@@ -97,10 +97,10 @@ final class VideoToolboxSurfaceEncoder: SurfaceVideoEncoderEngine, @unchecked Se
             width: Int32(width),
             height: Int32(height),
             codecType: kCMVideoCodecType_H264,
-            encoderID: nil,
-            attributes: nil,
+            encoderSpecification: nil,
+            imageBufferAttributes: nil,
             compressedDataAllocator: nil,
-            outputCallback: { outputCallbackOpaque, _, _, status, _, sampleBuffer in
+            outputCallback: { outputCallbackOpaque, _, status, _, sampleBuffer in
                 guard status == noErr, let sampleBuffer else { return }
                 let encoder = Unmanaged<VideoToolboxSurfaceEncoder>
                     .fromOpaque(outputCallbackOpaque)
@@ -146,8 +146,8 @@ final class VideoToolboxSurfaceEncoder: SurfaceVideoEncoderEngine, @unchecked Se
                 keyFrame: !notSync,
                 timestampMicros: Int64(CMTimeGetSeconds(timing) * 1_000_000),
                 description: Self.avccDescription(from: description),
-                codedWidth: CMVideoFormatDescriptionGetDimensions(description).width,
-                codedHeight: CMVideoFormatDescriptionGetDimensions(description).height
+                codedWidth: Int(CMVideoFormatDescriptionGetDimensions(description).width),
+                codedHeight: Int(CMVideoFormatDescriptionGetDimensions(description).height)
             )
         }
         guard let sample else { return }
