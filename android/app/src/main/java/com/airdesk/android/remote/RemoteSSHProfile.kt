@@ -96,10 +96,10 @@ data class RemoteSSHConfiguration(
                 "Enter the SSH username.",
             )
         }
-        if (password.isEmpty() || password.length > 4_096) {
+        if (password.length > 4_096) {
             throw RemoteSSHException(
                 RemoteSSHErrorCode.INVALID_CONFIGURATION,
-                "Enter the SSH password.",
+                "The SSH password is too long.",
             )
         }
         val normalizedTerminalType = terminalType.trim()
@@ -122,11 +122,14 @@ data class RemoteSSHConfiguration(
                 "The SSH timeout must be between 1 and 60 seconds.",
             )
         }
-        PinnedHostKey.parse(hostKey)
+        val normalizedHostKey = hostKey.trim()
+        if (normalizedHostKey.isNotEmpty()) {
+            PinnedHostKey.parse(normalizedHostKey)
+        }
         return copy(
             host = normalizedHost,
             username = normalizedUsername,
-            hostKey = hostKey.trim(),
+            hostKey = normalizedHostKey,
             terminalType = normalizedTerminalType,
             startupCommand = normalizedStartup,
         )

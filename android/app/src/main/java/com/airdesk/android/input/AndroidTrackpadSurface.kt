@@ -20,6 +20,7 @@ import androidx.compose.ui.layout.onSizeChanged
 fun AndroidTrackpadSurface(
     router: AndroidInputRouter,
     modifier: Modifier = Modifier,
+    onClick: ((Double, Double, Int) -> Unit)? = null,
 ) {
     var cursor by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
     var active by remember { mutableStateOf(false) }
@@ -44,22 +45,30 @@ fun AndroidTrackpadSurface(
                 awaitPointerEventScope {
                     var tracking = false
                     var last = Offset.Zero
+                    var startedAt = 0L
+                    var travel = 0f
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull() ?: continue
                         if (!change.pressed) {
+                            if (tracking && travel < 18f && change.uptimeMillis - startedAt < 250L) {
+                                onClick?.invoke(router.cursorX, router.cursorY, 0)
+                            }
                             tracking = false
                             continue
                         }
                         if (!tracking) {
                             tracking = true
                             last = change.position
+                            startedAt = change.uptimeMillis
+                            travel = 0f
                             change.consume()
                             continue
                         }
                         val delta = change.position - last
                         last = change.position
                         if (delta != Offset.Zero) {
+                            travel += delta.getDistance()
                             router.submitMove(delta.x.toDouble(), delta.y.toDouble())
                             change.consume()
                         }

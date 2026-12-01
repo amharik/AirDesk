@@ -1510,6 +1510,17 @@
       window.dispatchEvent(new CustomEvent('airdesk-terminal-control', { detail: message }));
       return;
     }
+    if (message.type === 'pointerMove' || message.type === 'pointerClick' ||
+        message.type === 'pointerDown' || message.type === 'pointerUp') {
+      handleInput({
+        type: message.type,
+        x: Number(message.x),
+        y: Number(message.y),
+        button: Number(message.button) || 0,
+        clickCount: Number(message.clickCount) || 1
+      });
+      return;
+    }
     if (message.type === 'inputMode') {
       nativeInputCaptured = !!message.captured;
       if (nativeInputCaptured) {

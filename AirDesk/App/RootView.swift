@@ -89,18 +89,10 @@ private struct PreviewPresenter: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if DeviceContext.isPad {
-            content.fullScreenCover(isPresented: $session.isPreviewPresented, onDismiss: {
-                session.closePreview()
-            }) {
-                preview
-            }
-        } else {
-            content.sheet(isPresented: $session.isPreviewPresented, onDismiss: {
-                session.closePreview()
-            }) {
-                preview
-            }
+        content.fullScreenCover(isPresented: $session.isPreviewPresented, onDismiss: {
+            session.closePreview()
+        }) {
+            preview
         }
     }
 

@@ -13,5 +13,5 @@ pub use pty::{PtyConfig, PtyHandle, PtySpawner, SpawnedPty, UnixPtySpawner};
 pub use replay::{
     ReplayBuffer, ReplayChunk, ReplayResult, DEFAULT_MAX_REPLAY_BYTES, DEFAULT_MAX_REPLAY_CHUNKS,
 };
-pub use server::{handle_connection, serve_unix};
+pub use server::{handle_connection, handle_stream, serve_stdio, serve_unix};
 pub use session::{Clock, Daemon, DaemonConfig, TerminalError, DEFAULT_MAX_CLIENTS};

@@ -52,6 +52,13 @@ class RemoteSSHTest {
     }
 
     @Test
+    fun passwordAndPinnedHostKeyAreOptional() {
+        val configuration = configuration().copy(password = "", hostKey = "").validate()
+        assertEquals("", configuration.password)
+        assertEquals("", configuration.hostKey)
+    }
+
+    @Test
     fun terminalRequiresMatchingLeaseAndReleasesItOnRevocation() {
         val registry = RemoteSSHLeaseRegistry(now = { 1_000L })
         val driver = FakeDriver()

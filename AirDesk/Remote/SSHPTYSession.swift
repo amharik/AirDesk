@@ -24,6 +24,7 @@ struct SSHPTYConfiguration: Sendable {
     var terminalType: String
     var size: SSHTerminalSize
     var startupCommand: String?
+    var requestPTY: Bool
     var connectTimeout: TimeAmount
 
     init(
@@ -35,6 +36,7 @@ struct SSHPTYConfiguration: Sendable {
         terminalType: String = "xterm-256color",
         size: SSHTerminalSize = .init(columns: 80, rows: 24),
         startupCommand: String? = nil,
+        requestPTY: Bool = true,
         connectTimeout: TimeAmount = .seconds(15)
     ) throws {
         self.host = host
@@ -45,6 +47,7 @@ struct SSHPTYConfiguration: Sendable {
         self.terminalType = terminalType
         self.size = size
         self.startupCommand = startupCommand
+        self.requestPTY = requestPTY
         self.connectTimeout = connectTimeout
     }
 }
@@ -196,6 +199,7 @@ actor SSHPTYSession {
         let size = configuration.size
         let terminalType = configuration.terminalType
         let startupCommand = configuration.startupCommand
+        let requestPTY = configuration.requestPTY
 
         parent.eventLoop.execute {
             do {
@@ -210,6 +214,7 @@ actor SSHPTYSession {
                                 size: size,
                                 terminalType: terminalType,
                                 startupCommand: startupCommand,
+                                requestPTY: requestPTY,
                                 onData: { continuation.yield($0) },
                                 onExit: { _ in continuation.finish() },
                                 onError: { continuation.finish(throwing: $0) }
@@ -326,6 +331,7 @@ private final class SSHPTYChannelHandler: ChannelDuplexHandler {
     private let size: SSHTerminalSize
     private let terminalType: String
     private let startupCommand: String?
+    private let requestPTY: Bool
     private let onData: (Data) -> Void
     private let onExit: (Int?) -> Void
     private let onError: (Error) -> Void
@@ -335,6 +341,7 @@ private final class SSHPTYChannelHandler: ChannelDuplexHandler {
         size: SSHTerminalSize,
         terminalType: String,
         startupCommand: String?,
+        requestPTY: Bool,
         onData: @escaping (Data) -> Void,
         onExit: @escaping (Int?) -> Void,
         onError: @escaping (Error) -> Void
@@ -342,31 +349,39 @@ private final class SSHPTYChannelHandler: ChannelDuplexHandler {
         self.size = size
         self.terminalType = terminalType
         self.startupCommand = startupCommand
+        self.requestPTY = requestPTY
         self.onData = onData
         self.onExit = onExit
         self.onError = onError
     }
 
     func channelActive(context: ChannelHandlerContext) {
-        let ptyRequest = SSHChannelRequestEvent.PseudoTerminalRequest(
-            wantReply: true,
-            term: terminalType,
-            terminalCharacterWidth: size.columns,
-            terminalRowHeight: size.rows,
-            terminalPixelWidth: size.pixelWidth,
-            terminalPixelHeight: size.pixelHeight,
-            terminalModes: .init([:])
-        )
+        let startRequest: Any
+        if let startupCommand {
+            startRequest = SSHChannelRequestEvent.ExecRequest(command: startupCommand, wantReply: true)
+        } else {
+            startRequest = SSHChannelRequestEvent.ShellRequest(wantReply: true)
+        }
 
-        context.triggerUserOutboundEvent(ptyRequest).flatMap { [startupCommand] in
-            let request: Any
-            if let startupCommand {
-                request = SSHChannelRequestEvent.ExecRequest(command: startupCommand, wantReply: true)
-            } else {
-                request = SSHChannelRequestEvent.ShellRequest(wantReply: true)
+        let requestFuture: EventLoopFuture<Void>
+        if requestPTY {
+            let ptyRequest = SSHChannelRequestEvent.PseudoTerminalRequest(
+                wantReply: true,
+                term: terminalType,
+                terminalCharacterWidth: size.columns,
+                terminalRowHeight: size.rows,
+                terminalPixelWidth: size.pixelWidth,
+                terminalPixelHeight: size.pixelHeight,
+                terminalModes: .init([:])
+            )
+            requestFuture = context.triggerUserOutboundEvent(ptyRequest).flatMap {
+                context.triggerUserOutboundEvent(startRequest)
             }
-            return context.triggerUserOutboundEvent(request)
-        }.whenFailure { [onError] error in
+        } else {
+            requestFuture = context.triggerUserOutboundEvent(startRequest)
+        }
+
+        requestFuture.whenFailure { [onError] error in
             onError(error)
             context.close(promise: nil)
         }
