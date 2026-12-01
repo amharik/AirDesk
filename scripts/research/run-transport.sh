@@ -2,7 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SCENARIO="$ROOT/research/scenarios/transport.json"
+SCENARIO="transport"
+SCENARIOS_BUNDLE="$ROOT/research/scenarios.json"
 SAMPLES=0
 PAYLOAD_BYTES=0
 RUN_ROOT="$ROOT/docs/research/runs"
@@ -22,7 +23,7 @@ usage() {
 Usage: scripts/research/run-transport.sh [options]
 
 Options:
-  --scenario PATH      Transport scenario JSON (default: research/scenarios/transport.json)
+  --scenario PATH|SLUG Transport scenario JSON or slug in research/scenarios.json (default: transport)
   --samples N          Override the scenario sample count
   --payload-bytes N    Override the scenario payload size
   --out-dir PATH       Run artifact root (default: docs/research/runs)
@@ -72,9 +73,12 @@ for tool in deno git openssl swift /usr/bin/time; do
   fi
 done
 
+SCENARIO_SLUG="$(basename "$SCENARIO" .json)"
 if [[ ! -f "$SCENARIO" ]]; then
-  echo "Missing scenario: $SCENARIO" >&2
-  exit 1
+  if [[ ! -f "$SCENARIOS_BUNDLE" ]] || ! python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if sys.argv[2] in d else 1)' "$SCENARIOS_BUNDLE" "$SCENARIO_SLUG"; then
+    echo "Missing scenario: $SCENARIO" >&2
+    exit 1
+  fi
 fi
 
 if [[ ! -f "$BENCH" ]]; then
@@ -93,7 +97,6 @@ if [[ ! "$PAYLOAD_BYTES" =~ ^[0-9]+$ ]]; then
 fi
 
 DATE_STAMP="$(date -u +%Y-%m-%dT%H%M%SZ)"
-SCENARIO_SLUG="$(basename "$SCENARIO" .json)"
 PAYLOAD_LABEL=""
 if [[ "$PAYLOAD_BYTES" -gt 0 ]]; then
   PAYLOAD_LABEL="-${PAYLOAD_BYTES}b"
@@ -119,6 +122,11 @@ MEMORY_BYTES="$(sysctl -n hw.memsize 2>/dev/null || printf '0')"
 DENO_VERSION="$(deno --version | sed -n '1s/^deno \([^ ]*\).*/\1/p')"
 CERT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/airdesk-research-cert.XXXXXX")"
 chmod 700 "$CERT_DIR"
+SCENARIO_FILE="$SCENARIO"
+if [[ ! -f "$SCENARIO_FILE" ]]; then
+  SCENARIO_FILE="$CERT_DIR/scenario.json"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); open(sys.argv[3],"w").write(json.dumps(d[sys.argv[2]], indent=2))' "$SCENARIOS_BUNDLE" "$SCENARIO_SLUG" "$SCENARIO_FILE"
+fi
 openssl req -x509 -newkey rsa:2048 -keyout "$CERT_DIR/server.key" -out "$CERT_DIR/server.crt" \
   -days 14 -nodes -subj "/CN=localhost" \
   -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
@@ -131,12 +139,12 @@ deno run \
   --unstable-net \
   --allow-net=127.0.0.1 \
   --allow-run=swift,/usr/bin/time \
-  --allow-read="$SCENARIO" \
+  --allow-read="$SCENARIO_FILE" \
   --allow-read="$CERT_DIR" \
   --allow-read="$RUN_DIR" \
   --allow-write="$RUN_DIR" \
   "$BENCH" \
-  --scenario "$SCENARIO" \
+  --scenario "$SCENARIO_FILE" \
   --samples "$SAMPLES" \
   --payload-bytes "$PAYLOAD_BYTES" \
   --run-dir "$RUN_DIR" \

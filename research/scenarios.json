@@ -1,0 +1,478 @@
+{
+  "iroh-baseline": {
+    "schema_version": 1,
+    "id": "T4",
+    "name": "iroh-quic-loopback-baseline",
+    "purpose": "Measure a relay-free Iroh/QUIC endpoint pair on loopback and verify direct addressing, framed echo and reconnect",
+    "evidence_scope": "transport-baseline",
+    "candidate": "iroh-quic",
+    "transport": "iroh",
+    "requires": [
+      "mac-host",
+      "cargo",
+      "git",
+      "loopback-network"
+    ],
+    "network": "loopback",
+    "samples": 30,
+    "payload_bytes": 64,
+    "steps": [
+      "Build the pinned iroh 1.4.1 probe from research/iroh-probe",
+      "Bind two endpoints to 127.0.0.1 with RelayMode::Disabled",
+      "Connect the client to the server by EndpointId plus direct address",
+      "Echo bounded binary payloads on bidirectional QUIC streams",
+      "Close the connection and reconnect to measure setup cost"
+    ],
+    "metrics": [
+      "control_rtt_ms",
+      "messages_delivered",
+      "connect_ms",
+      "reconnect_ms"
+    ],
+    "failure_injection": [
+      "connection-close-and-reconnect"
+    ],
+    "pass": {
+      "messages_delivered": "equals samples",
+      "relay_addrs": 0,
+      "failures": "empty",
+      "reconnect_ms": "present"
+    }
+  },
+  "iroh-relay-fallback": {
+    "schema_version": 1,
+    "id": "T4",
+    "name": "iroh-quic-relay-fallback",
+    "purpose": "Measure an Iroh/QUIC endpoint pair with IP transports disabled, using the public relay map and an explicit relay URL",
+    "evidence_scope": "transport-baseline",
+    "candidate": "iroh-quic",
+    "transport": "iroh",
+    "requires": [
+      "mac-host",
+      "cargo",
+      "git",
+      "tailnet-network",
+      "remote-ssh-host",
+      "public-relay"
+    ],
+    "network": "relay",
+    "samples": 30,
+    "payload_bytes": 64,
+    "steps": [
+      "Build the pinned iroh 1.4.1 probe from research/iroh-probe on both hosts",
+      "Bind the server endpoint with RelayMode::Default and IP transports cleared",
+      "Record the assigned public relay URL and endpoint ID",
+      "Connect the macOS client by EndpointId plus that relay URL, with IP transports cleared",
+      "Echo bounded binary payloads on bidirectional QUIC streams",
+      "Close the connection and reconnect to measure setup cost",
+      "Fail if the selected path is not relay or if no relay address is present"
+    ],
+    "metrics": [
+      "control_rtt_ms",
+      "messages_delivered",
+      "connect_ms",
+      "reconnect_ms",
+      "relay_addrs",
+      "selected_path"
+    ],
+    "failure_injection": [
+      "connection-close-and-reconnect"
+    ],
+    "pass": {
+      "messages_delivered": "equals samples",
+      "relay_addrs": "at least 1",
+      "selected_path": "relay",
+      "failures": "empty",
+      "reconnect_ms": "present"
+    }
+  },
+  "iroh-tailnet-baseline": {
+    "schema_version": 1,
+    "id": "T4",
+    "name": "iroh-quic-tailnet-baseline",
+    "purpose": "Measure a relay-free Iroh/QUIC endpoint pair over two hosts on the same tailnet and verify direct addressing, framed echo and reconnect",
+    "evidence_scope": "transport-baseline",
+    "candidate": "iroh-quic",
+    "transport": "iroh",
+    "requires": [
+      "mac-host",
+      "cargo",
+      "git",
+      "tailnet-network",
+      "remote-ssh-host"
+    ],
+    "network": "tailnet",
+    "samples": 30,
+    "payload_bytes": 64,
+    "steps": [
+      "Build the pinned iroh 1.4.1 probe from research/iroh-probe on both hosts",
+      "Bind the server endpoint to its tailnet IPv4 address with RelayMode::Disabled",
+      "Connect the macOS client to the server by EndpointId plus direct tailnet address",
+      "Record whether the Tailscale underlay is direct or DERP-relayed",
+      "Echo bounded binary payloads on bidirectional QUIC streams",
+      "Close the connection and reconnect to measure setup cost"
+    ],
+    "metrics": [
+      "control_rtt_ms",
+      "messages_delivered",
+      "connect_ms",
+      "reconnect_ms"
+    ],
+    "failure_injection": [
+      "connection-close-and-reconnect"
+    ],
+    "pass": {
+      "messages_delivered": "equals samples",
+      "relay_addrs": 0,
+      "selected_path": "direct",
+      "failures": "empty",
+      "reconnect_ms": "present"
+    }
+  },
+  "loopback-websocket-baseline": {
+    "schema_version": 1,
+    "id": "T1",
+    "name": "loopback-websocket-baseline",
+    "purpose": "Measure the loopback WebSocket reference transport under the transport metric protocol",
+    "evidence_scope": "transport-baseline",
+    "candidate": "loopback-websocket-baseline",
+    "requires": [
+      "mac-host",
+      "deno",
+      "git",
+      "loopback-network"
+    ],
+    "network": "loopback",
+    "samples": 30,
+    "payload_bytes": 64,
+    "steps": [
+      "Start a loopback WebSocket echo endpoint",
+      "Exchange bounded binary control messages at the recorded payload size",
+      "Disconnect the client and establish a fresh connection",
+      "Write the raw result before generating the report"
+    ],
+    "metrics": [
+      "control_rtt_ms",
+      "messages_delivered",
+      "reconnect_ms"
+    ],
+    "failure_injection": [
+      "client-disconnect-and-reconnect"
+    ],
+    "pass": {
+      "messages_delivered": "equals samples",
+      "failures": "empty",
+      "reconnect_ms": "present"
+    }
+  },
+  "ssh-reattach-baseline": {
+    "schema_version": 1,
+    "id": "S2",
+    "name": "ssh-tmux-reattach-baseline",
+    "purpose": "Measure whether a remote SSH/tmux process survives an app background cycle and whether the controller can reattach with a truthful transcript",
+    "evidence_scope": "remote-execution-baseline",
+    "candidate": "ssh-tmux-baseline",
+    "transport": "ssh",
+    "requires": [
+      "mac-host",
+      "ios-simulator",
+      "ssh-host",
+      "tmux",
+      "tailnet-network"
+    ],
+    "network": "tailnet",
+    "samples": 3,
+    "steps": [
+      "Start a unique tmux session with a remote heartbeat through the native SSH PTY",
+      "Background the app so the controller drops the SSH connection",
+      "Return the app to the foreground and wait for a fresh terminal.ssh.ready event",
+      "Verify a new heartbeat marker is visible after each reattach"
+    ],
+    "metrics": [
+      "reattach_ms",
+      "process_survived",
+      "transcript_truthful"
+    ],
+    "failure_injection": [
+      "app-background-and-ssh-drop"
+    ],
+    "pass": {
+      "process_survived": true,
+      "transcript_truthful": true,
+      "reattach_ms": "present"
+    }
+  },
+  "ssh-second-device-baseline": {
+    "schema_version": 1,
+    "id": "S2",
+    "name": "ssh-tmux-second-device-baseline",
+    "purpose": "Measure whether a second controller can attach to the same remote SSH/tmux session after the first controller terminates and observe new output",
+    "evidence_scope": "remote-execution-baseline",
+    "candidate": "ssh-tmux-baseline",
+    "transport": "ssh",
+    "requires": [
+      "mac-host",
+      "ios-simulator-a",
+      "ios-simulator-b",
+      "ssh-host",
+      "tmux",
+      "tailnet-network"
+    ],
+    "network": "tailnet",
+    "samples": 1,
+    "steps": [
+      "Attach the primary simulator to a unique tmux session with a remote heartbeat",
+      "Record the latest heartbeat marker, then terminate the primary app",
+      "Attach the secondary simulator to the same tmux session",
+      "Verify a heartbeat marker later than the primary baseline is visible and a fresh terminal.ssh.ready event arrives"
+    ],
+    "metrics": [
+      "secondary_connect_ms",
+      "primary_marker",
+      "secondary_marker",
+      "heartbeat_advanced",
+      "process_survived",
+      "transcript_truthful"
+    ],
+    "failure_injection": [
+      "primary-controller-terminated",
+      "second-device-takeover"
+    ],
+    "pass": {
+      "heartbeat_advanced": true,
+      "process_survived": true,
+      "transcript_truthful": true,
+      "secondary_connect_ms": "present"
+    }
+  },
+  "ssh-termination-baseline": {
+    "schema_version": 1,
+    "id": "S2",
+    "name": "ssh-tmux-termination-baseline",
+    "purpose": "Measure whether a remote SSH/tmux process survives app termination and whether the controller can reconnect with a truthful transcript after relaunch",
+    "evidence_scope": "remote-execution-baseline",
+    "candidate": "ssh-tmux-baseline",
+    "transport": "ssh",
+    "requires": [
+      "mac-host",
+      "ios-simulator",
+      "ssh-host",
+      "tmux",
+      "tailnet-network"
+    ],
+    "network": "tailnet",
+    "samples": 3,
+    "steps": [
+      "Start a unique tmux session with a remote heartbeat through the native SSH PTY",
+      "Terminate the app process and wait for the configured interval",
+      "Relaunch the app, reopen the preview and wait for a fresh terminal.ssh.ready event",
+      "Verify a new heartbeat marker is visible after each relaunch"
+    ],
+    "metrics": [
+      "relaunch_ms",
+      "process_survived",
+      "transcript_truthful"
+    ],
+    "failure_injection": [
+      "app-termination"
+    ],
+    "pass": {
+      "process_survived": true,
+      "transcript_truthful": true,
+      "relaunch_ms": "present"
+    }
+  },
+  "transport": {
+    "schema_version": 1,
+    "id": "S0",
+    "name": "transport-harness-smoke",
+    "purpose": "R0 self-test of the transport runner; not evidence for candidate selection",
+    "evidence_scope": "harness-smoke",
+    "candidate": "loopback-websocket-baseline",
+    "requires": [
+      "mac-host",
+      "deno",
+      "git",
+      "loopback-network"
+    ],
+    "network": "loopback",
+    "samples": 30,
+    "payload_bytes": 64,
+    "steps": [
+      "Start a loopback WebSocket echo endpoint",
+      "Exchange bounded binary control messages",
+      "Disconnect the client and establish a fresh connection",
+      "Write the raw result before generating the report"
+    ],
+    "metrics": [
+      "control_rtt_ms",
+      "messages_delivered",
+      "reconnect_ms"
+    ],
+    "failure_injection": [
+      "client-disconnect-and-reconnect"
+    ],
+    "pass": {
+      "messages_delivered": "equals samples",
+      "failures": "empty",
+      "reconnect_ms": "present"
+    }
+  },
+  "unkernel-baseline": {
+    "schema_version": 1,
+    "id": "S6",
+    "name": "unkernel-baseline",
+    "purpose": "Measure the unkernel wasm Linux kernel (base shell, no distro) as a portable-tier Linux-ABI execution candidate for RF-05; not evidence for product adoption",
+    "evidence_scope": "portable-tier-baseline",
+    "candidate": "unkernel-linux-abi",
+    "requires": [
+      "node-24-jspi",
+      "unkernel-sdk",
+      "no-network"
+    ],
+    "network": "none",
+    "samples": 20,
+    "payload_bytes": null,
+    "steps": [
+      "Verify WebAssembly JSPI (Suspending/promising) and fail typed otherwise",
+      "Boot the bundled base shell with no distro image and no disk",
+      "Record time to first kernel output",
+      "Run 20 exec(true) round trips and record p50/p95/p99",
+      "Run a 10000-iteration busybox sh loop and verify the count",
+      "Stop the machine and write the raw result before generating the report"
+    ],
+    "metrics": [
+      "boot_first_output_ms",
+      "exec_rtt_ms",
+      "busybox_loop_ms"
+    ],
+    "failure_injection": [],
+    "pass": {
+      "kernel_output": "present",
+      "exec_exit_codes": "zero",
+      "loop_output": "equals iterations",
+      "failures": "empty"
+    }
+  },
+  "unkernel-distro-baseline": {
+    "schema_version": 1,
+    "id": "S6",
+    "name": "unkernel-distro-baseline",
+    "purpose": "Measure unkernel booting unmodified aarch64 Alpine user space with guest networking over host sockets, including package installation and a sort pipeline, as the RF-05/S6 distro workload; not evidence for product adoption",
+    "evidence_scope": "portable-tier-baseline",
+    "candidate": "unkernel-linux-abi",
+    "requires": [
+      "node-24-jspi",
+      "unkernel-sdk",
+      "host-sockets",
+      "unkernel-release-mirror"
+    ],
+    "network": "host-sockets (directBackend)",
+    "samples": 20,
+    "payload_bytes": null,
+    "steps": [
+      "Verify WebAssembly JSPI (Suspending/promising) and fail typed otherwise",
+      "Fetch the Alpine distro image from the unkernel release (SHA-256 verified)",
+      "Boot Alpine with guest networking over the direct host-socket backend",
+      "Record time to first kernel output and exec(true) p50/p95/p99",
+      "Run sudo apk add jq and require an OK result",
+      "Run jq --version and verify output",
+      "Run seq 200000 | shuf | sort -n | tail -1 and verify the result",
+      "Stop the machine and write the raw result before generating the report"
+    ],
+    "metrics": [
+      "boot_first_output_ms",
+      "distro_fetch_ms",
+      "exec_rtt_ms",
+      "package_install_ms",
+      "package_cli_rtt_ms",
+      "sort_pipeline_ms"
+    ],
+    "failure_injection": [],
+    "pass": {
+      "apk_install": "starts with OK:",
+      "jq_version": "present",
+      "sort_output": "equals line count",
+      "failures": "empty"
+    }
+  },
+  "webrtc-baseline": {
+    "schema_version": 1,
+    "id": "T3",
+    "name": "webrtc-datachannel-loopback-baseline",
+    "purpose": "Measure a WKWebView WebRTC data channel as a direct peer transport without TURN",
+    "evidence_scope": "transport-baseline",
+    "candidate": "webrtc-datachannel",
+    "transport": "webrtc",
+    "requires": [
+      "mac-host",
+      "swift",
+      "wkwebview",
+      "git",
+      "loopback-network"
+    ],
+    "network": "loopback",
+    "samples": 30,
+    "payload_bytes": 64,
+    "steps": [
+      "Create two local RTCPeerConnections inside one WKWebView",
+      "Create a reliable ordered data channel before the initial offer",
+      "Exchange host ICE candidates with non-trickle negotiation",
+      "Echo bounded binary messages and record round-trip time",
+      "Close both peers and repeat negotiation to measure reconnect"
+    ],
+    "metrics": [
+      "control_rtt_ms",
+      "messages_delivered",
+      "reconnect_ms",
+      "channel_open_ms"
+    ],
+    "failure_injection": [
+      "peer-close-and-reconnect"
+    ],
+    "pass": {
+      "messages_delivered": "equals samples",
+      "failures": "empty",
+      "reconnect_ms": "present"
+    }
+  },
+  "webtransport-baseline": {
+    "schema_version": 1,
+    "id": "T2",
+    "name": "webtransport-loopback-baseline",
+    "purpose": "Measure loopback WebTransport over HTTP/3 as a direct-path candidate reference",
+    "evidence_scope": "transport-baseline",
+    "candidate": "webtransport-over-http3",
+    "transport": "webtransport",
+    "requires": [
+      "mac-host",
+      "deno-unstable-net",
+      "openssl",
+      "git",
+      "loopback-network"
+    ],
+    "network": "loopback",
+    "samples": 30,
+    "payload_bytes": 64,
+    "steps": [
+      "Generate an ephemeral local TLS certificate and DER hash",
+      "Start a loopback QUIC endpoint and accept WebTransport sessions",
+      "Exchange bounded binary control messages on bidirectional streams",
+      "Disconnect the client and establish a fresh WebTransport session",
+      "Write the raw result before generating the report"
+    ],
+    "metrics": [
+      "control_rtt_ms",
+      "messages_delivered",
+      "reconnect_ms"
+    ],
+    "failure_injection": [
+      "client-disconnect-and-reconnect"
+    ],
+    "pass": {
+      "messages_delivered": "equals samples",
+      "failures": "empty",
+      "reconnect_ms": "present"
+    }
+  }
+}

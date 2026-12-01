@@ -49,7 +49,7 @@ if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]]; then
   DIRTY="true"
 fi
 if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=normal -- \
-  research/iroh-probe scripts/research/run-iroh.sh research/scenarios/iroh-baseline.json)" ]]; then
+  research/iroh-probe scripts/research/run-iroh.sh research/scenarios.json)" ]]; then
   DIRTY="true"
 fi
 HOST_OS="$(sw_vers -productVersion 2>/dev/null || uname -r)"
