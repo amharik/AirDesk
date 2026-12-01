@@ -38,29 +38,56 @@ final class BrowserEndpointService: ObservableObject {
 
     @Published private(set) var state: State = .stopped
     @Published private(set) var endpointURL: URL?
+    @Published private(set) var pairingURL: URL?
     @Published private(set) var presentationURL: URL?
     @Published private(set) var lastError: String?
     @Published private(set) var registeredDisplayCount = 0
 
     var surfaceImageProvider: (@MainActor () async -> BrowserEndpointSurfaceImage?)?
+    var surfaceVideoProvider: (@MainActor () async -> [SurfaceVideoSample])?
+    var videoFallbackInterval: Int = 4
+    var videoTickInterval: Duration = .milliseconds(33)
+
+    private var pairingBridge: AdPairRelayBridge?
+
+    @discardableResult
+    func attachPairingBridge(_ bridge: AdPairRelayBridge) -> Bool {
+        guard let currentHost = host, state == .running else { return false }
+        pairingBridge = bridge
+        bridge.attach(to: currentHost)
+        return true
+    }
+
+    func detachPairingBridge() {
+        guard let bridge = pairingBridge else { return }
+        if let currentHost = host {
+            bridge.detach(from: currentHost)
+        }
+        pairingBridge = nil
+    }
 
     private let tokenLifetime: TimeInterval
     private let now: () -> Date
     private let displaySessionId: String
+    private let tickInterval: Duration
     private var host: BrowserEndpointHost?
     private var workspaceId = "workspace.local"
     private var surfaceTask: Task<Void, Never>?
     private var surfaceTaskId: UUID?
+    private var videoTask: Task<Void, Never>?
+    private var videoTaskId: UUID?
     private var surfaceRevision: UInt64 = 0
 
     init(
         tokenLifetime: TimeInterval = 3_600,
         now: @escaping () -> Date = Date.init,
-        displaySessionId: String = "display.\(UUID().uuidString.lowercased())"
+        displaySessionId: String = "display.\(UUID().uuidString.lowercased())",
+        tickInterval: Duration = .seconds(1)
     ) {
         self.tokenLifetime = tokenLifetime
         self.now = now
         self.displaySessionId = displaySessionId
+        self.tickInterval = tickInterval
     }
 
     func start(
@@ -104,6 +131,11 @@ final class BrowserEndpointService: ObservableObject {
                     displaySessionId: displaySessionId
                 )
             }
+            let pairingURL = try Self.makePairingURL(
+                address: address,
+                token: token,
+                pairingPath: configuration.pairingPath
+            )
             host.onDisplayRegistered = { [weak self, weak host] _ in
                 Task { @MainActor [weak self, weak host] in
                     guard let self, let host, self.host === host else { return }
@@ -119,6 +151,7 @@ final class BrowserEndpointService: ObservableObject {
             self.host = host
             self.workspaceId = resolvedWorkspaceId
             self.endpointURL = endpointURL
+            self.pairingURL = pairingURL
             self.presentationURL = presentationURL
             state = .running
         } catch {
@@ -129,6 +162,7 @@ final class BrowserEndpointService: ObservableObject {
             registeredDisplayCount = 0
             surfaceRevision = 0
             endpointURL = nil
+            pairingURL = nil
             presentationURL = nil
             lastError = error.localizedDescription
             state = .failed(error.localizedDescription)
@@ -138,12 +172,14 @@ final class BrowserEndpointService: ObservableObject {
 
     func stop() {
         stopSurfaceStream()
+        detachPairingBridge()
         let currentHost = host
         host = nil
         currentHost?.stop()
         registeredDisplayCount = 0
         surfaceRevision = 0
         endpointURL = nil
+        pairingURL = nil
         presentationURL = nil
         lastError = nil
         state = .stopped
@@ -159,6 +195,7 @@ final class BrowserEndpointService: ObservableObject {
         guard host != nil else { return }
         registeredDisplayCount += 1
         startSurfaceStreamIfNeeded()
+        startVideoStreamIfNeeded()
     }
 
     private func displayDidClose() {
@@ -184,29 +221,89 @@ final class BrowserEndpointService: ObservableObject {
                     self.surfaceTaskId = nil
                 }
             }
+            var tickCount = 0
             while !Task.isCancelled {
+                let tickStart = ContinuousClock.now
                 guard let self,
-                      self.registeredDisplayCount > 0,
-                      let provider = self.surfaceImageProvider else {
+                      self.registeredDisplayCount > 0 else {
                     return
                 }
-                if let image = await provider(),
+                tickCount += 1
+                let fallbackDue = self.surfaceVideoProvider != nil
+                    ? tickCount % max(1, self.videoFallbackInterval) == 0
+                    : true
+                if fallbackDue,
+                   let provider = self.surfaceImageProvider,
                    !Task.isCancelled,
                    self.surfaceTaskId == taskId,
                    let host = self.host,
                    self.registeredDisplayCount > 0 {
-                    self.surfaceRevision &+= 1
-                    let frame = BrowserEndpointSurfaceFrame(
-                        workspaceId: self.workspaceId,
-                        revision: self.surfaceRevision,
-                        width: image.width,
-                        height: image.height,
-                        mimeType: "image/jpeg",
-                        payloadBase64: image.jpegData.base64EncodedString()
-                    )
-                    _ = host.broadcastSurface(frame)
+                    if let image = await provider() {
+                        self.surfaceRevision &+= 1
+                        let frame = BrowserEndpointSurfaceFrame(
+                            workspaceId: self.workspaceId,
+                            revision: self.surfaceRevision,
+                            width: image.width,
+                            height: image.height,
+                            mimeType: "image/jpeg",
+                            payloadBase64: image.jpegData.base64EncodedString()
+                        )
+                        _ = host.broadcastSurface(frame)
+                    }
                 }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                let captureDuration = ContinuousClock.now - tickStart
+                let remaining = self.tickInterval - captureDuration
+                try? await Task.sleep(for: max(remaining, .zero))
+            }
+        }
+    }
+
+    private func startVideoStreamIfNeeded() {
+        guard videoTask == nil,
+              registeredDisplayCount > 0,
+              surfaceVideoProvider != nil else {
+            return
+        }
+        let taskId = UUID()
+        videoTaskId = taskId
+        videoTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.videoTaskId == taskId {
+                    self.videoTask = nil
+                    self.videoTaskId = nil
+                }
+            }
+            while !Task.isCancelled {
+                let tickStart = ContinuousClock.now
+                guard let self,
+                      self.registeredDisplayCount > 0 else {
+                    return
+                }
+                if let provider = self.surfaceVideoProvider,
+                   !Task.isCancelled,
+                   self.videoTaskId == taskId,
+                   let host = self.host,
+                   self.registeredDisplayCount > 0 {
+                    for sample in await provider() {
+                        if Task.isCancelled || self.videoTaskId != taskId { break }
+                        self.surfaceRevision &+= 1
+                        let frame = BrowserEndpointVideoFrame(
+                            workspaceId: self.workspaceId,
+                            revision: self.surfaceRevision,
+                            codec: sample.codec,
+                            payloadBase64: sample.data.base64EncodedString(),
+                            keyFrame: sample.keyFrame,
+                            timestampMicros: sample.timestampMicros,
+                            descriptionBase64: sample.description?.base64EncodedString(),
+                            codedWidth: sample.codedWidth,
+                            codedHeight: sample.codedHeight
+                        )
+                        _ = host.broadcastVideo(frame)
+                    }
+                }
+                let captureDuration = ContinuousClock.now - tickStart
+                let remaining = self.videoTickInterval - captureDuration
+                try? await Task.sleep(for: max(remaining, .zero))
             }
         }
     }
@@ -215,6 +312,9 @@ final class BrowserEndpointService: ObservableObject {
         surfaceTask?.cancel()
         surfaceTask = nil
         surfaceTaskId = nil
+        videoTask?.cancel()
+        videoTask = nil
+        videoTaskId = nil
     }
 
     private static func makeEndpointURL(
@@ -228,6 +328,26 @@ final class BrowserEndpointService: ObservableObject {
         components.path = address.path
         components.queryItems = [URLQueryItem(name: "token", value: token)]
         return components.url
+    }
+
+    private static func makePairingURL(
+        address: BrowserEndpointHostAddress,
+        token: String,
+        pairingPath: String?
+    ) throws -> URL {
+        guard let pairingPath, !pairingPath.isEmpty else {
+            throw BrowserEndpointHostError.invalidConfiguration("pairing URL")
+        }
+        var components = URLComponents()
+        components.scheme = "ws"
+        components.host = address.host
+        components.port = Int(address.port)
+        components.path = pairingPath
+        components.queryItems = [URLQueryItem(name: "token", value: token)]
+        guard let url = components.url else {
+            throw BrowserEndpointHostError.invalidConfiguration("pairing URL")
+        }
+        return url
     }
 
     private static func makePresentationURL(

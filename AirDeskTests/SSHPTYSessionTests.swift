@@ -80,6 +80,91 @@ final class SSHPTYSessionTests: XCTestCase {
         await session.close()
     }
 
+    func testExecWithoutPTYDoesNotRequestTerminal() async throws {
+        let server = TestSSHServer()
+        let port = try await server.start()
+        defer { Task { await server.stop() } }
+
+        let configuration = try SSHPTYConfiguration(
+            host: "127.0.0.1",
+            port: port,
+            username: "tester",
+            authentication: .password("secret"),
+            expectedHostKey: String(openSSHPublicKey: server.hostKey.publicKey),
+            startupCommand: "airdeskd --stdio",
+            requestPTY: false,
+            connectTimeout: .seconds(5)
+        )
+        let session = SSHPTYSession(configuration: configuration)
+        let consumer = Task {
+            for try await _ in session.output {}
+        }
+        defer { consumer.cancel() }
+
+        try await session.connect()
+        let receivedExec = await waitUntil { server.recorder.contains("exec airdeskd --stdio") }
+        XCTAssertTrue(receivedExec)
+        XCTAssertFalse(server.recorder.contains("pty"))
+        await session.close()
+    }
+
+    func testDaemonLinkTransportsLengthPrefixedFabricFrames() async throws {
+        var payload = try TerminalFabricCodec.encodeLengthPrefixed(
+            TerminalFabricFrame(
+                frameType: .attached,
+                sessionId: "session-1",
+                clientId: "client-1",
+                oldestSequence: 1,
+                truncated: false
+            )
+        )
+        payload.append(
+            try TerminalFabricCodec.encodeLengthPrefixed(
+                TerminalFabricFrame(
+                    frameType: .data,
+                    sessionId: "session-1",
+                    clientId: "client-1",
+                    sequence: 1,
+                    data: Data("daemon\r\n".utf8)
+                )
+            )
+        )
+        let server = TestSSHServer(execPayload: payload)
+        let port = try await server.start()
+        defer { Task { await server.stop() } }
+
+        let ssh = try SSHPTYConfiguration(
+            host: "127.0.0.1",
+            port: port,
+            username: "tester",
+            authentication: .password("secret"),
+            expectedHostKey: String(openSSHPublicKey: server.hostKey.publicKey),
+            startupCommand: "airdeskd --stdio",
+            requestPTY: false,
+            connectTimeout: .seconds(5)
+        )
+        let configuration = try SSHDaemonTerminalConfiguration(
+            ssh: ssh,
+            sessionId: "session-1",
+            clientId: "client-1",
+            leaseId: "lease-1"
+        )
+        let link = SSHDaemonTerminalLink(configuration: configuration)
+
+        try await link.connect()
+        var frames: [TerminalFabricFrame] = []
+        for try await frame in link.frames {
+            frames.append(frame)
+            if frames.count == 2 { break }
+        }
+
+        XCTAssertEqual(frames.map(\.frameType), [.attached, .data])
+        XCTAssertEqual(frames.last?.data, Data("daemon\r\n".utf8))
+        XCTAssertTrue(server.recorder.contains("exec airdeskd --stdio"))
+        XCTAssertFalse(server.recorder.contains("pty"))
+        await link.close()
+    }
+
     func testRejectsMismatchedHostKey() async throws {
         let server = TestSSHServer()
         let port = try await server.start()
@@ -137,6 +222,65 @@ final class SSHPTYSessionTests: XCTestCase {
         controller.resize(columns: 120, rows: 40)
         let receivedResize = await waitUntil { server.recorder.contains("resize 120x40") }
         XCTAssertTrue(receivedResize)
+
+        controller.stop()
+        XCTAssertFalse(controller.isRunning)
+    }
+
+    @MainActor
+    func testControllerRelaysPersistentDaemonFrames() async throws {
+        var payload = try TerminalFabricCodec.encodeLengthPrefixed(
+            TerminalFabricFrame(
+                frameType: .attached,
+                sessionId: "session-1",
+                clientId: "client-1",
+                oldestSequence: 1,
+                truncated: false
+            )
+        )
+        payload.append(
+            try TerminalFabricCodec.encodeLengthPrefixed(
+                TerminalFabricFrame(
+                    frameType: .data,
+                    sessionId: "session-1",
+                    clientId: "client-1",
+                    sequence: 1,
+                    data: Data("persistent\r\n".utf8)
+                )
+            )
+        )
+        let server = TestSSHServer(execPayload: payload)
+        let port = try await server.start()
+        defer { Task { await server.stop() } }
+
+        let ssh = try SSHPTYConfiguration(
+            host: "127.0.0.1",
+            port: port,
+            username: "tester",
+            authentication: .password("secret"),
+            expectedHostKey: String(openSSHPublicKey: server.hostKey.publicKey),
+            startupCommand: "airdeskd --stdio",
+            requestPTY: false,
+            connectTimeout: .seconds(5)
+        )
+        let configuration = try SSHDaemonTerminalConfiguration(
+            ssh: ssh,
+            sessionId: "session-1",
+            clientId: "client-1",
+            leaseId: "lease-1"
+        )
+        let controller = RemoteTerminalController()
+        let events = RemoteEventBox()
+        controller.onEvent = { event in
+            Task { await events.append(event) }
+        }
+
+        try await controller.startPersistent(configuration: configuration)
+        XCTAssertTrue(controller.isRunning)
+        let receivedReady = await waitUntil { await events.hasReady }
+        XCTAssertTrue(receivedReady)
+        let receivedData = await waitUntil { await events.containsData("persistent") }
+        XCTAssertTrue(receivedData)
 
         controller.stop()
         XCTAssertFalse(controller.isRunning)
@@ -246,11 +390,17 @@ private final class TestSSHServer {
     let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
     let hostKey = NIOSSHPrivateKey(ed25519Key: Curve25519.Signing.PrivateKey())
     let recorder = SSHTestRecorder()
+    let execPayload: Data
     private var channel: Channel?
+
+    init(execPayload: Data = Data("ready\r\n".utf8)) {
+        self.execPayload = execPayload
+    }
 
     func start() async throws -> Int {
         let hostKey = self.hostKey
         let recorder = self.recorder
+        let execPayload = self.execPayload
         let bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(
                 ChannelOptions.socket(SocketOptionLevel(SOL_SOCKET), SO_REUSEADDR),
@@ -272,7 +422,10 @@ private final class TestSSHServer {
                             }
                             return child.eventLoop.makeCompletedFuture {
                                 try child.pipeline.syncOperations.addHandler(
-                                    TestServerPTYHandler(recorder: recorder)
+                                    TestServerPTYHandler(
+                                        recorder: recorder,
+                                        execPayload: execPayload
+                                    )
                                 )
                             }
                         }
@@ -326,9 +479,11 @@ private final class TestServerPTYHandler: ChannelDuplexHandler {
     typealias OutboundOut = SSHChannelData
 
     private let recorder: SSHTestRecorder
+    private let execPayload: Data
 
-    init(recorder: SSHTestRecorder) {
+    init(recorder: SSHTestRecorder, execPayload: Data) {
         self.recorder = recorder
+        self.execPayload = execPayload
     }
 
     func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
@@ -353,7 +508,7 @@ private final class TestServerPTYHandler: ChannelDuplexHandler {
             if event.wantReply {
                 context.channel.triggerUserOutboundEvent(ChannelSuccessEvent(), promise: nil)
             }
-            write("ready\r\n", context: context)
+            write(execPayload, context: context)
 
         case let event as SSHChannelRequestEvent.WindowChangeRequest:
             recorder.record(
@@ -374,8 +529,12 @@ private final class TestServerPTYHandler: ChannelDuplexHandler {
     }
 
     private func write(_ text: String, context: ChannelHandlerContext) {
-        var buffer = context.channel.allocator.buffer(capacity: text.utf8.count)
-        buffer.writeString(text)
+        write(Data(text.utf8), context: context)
+    }
+
+    private func write(_ data: Data, context: ChannelHandlerContext) {
+        var buffer = context.channel.allocator.buffer(capacity: data.count)
+        buffer.writeBytes(data)
         context.writeAndFlush(
             wrapOutboundOut(SSHChannelData(type: .channel, data: .byteBuffer(buffer))),
             promise: nil

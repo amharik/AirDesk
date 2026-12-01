@@ -70,6 +70,7 @@ struct PairingSettingsView: View {
             switch role {
             case .host:
                 hostSection
+                browserPairingSection
             case .controller:
                 controllerSection
             }
@@ -273,6 +274,134 @@ struct PairingSettingsView: View {
         }
 
         sessionStatusSection(hostSession)
+    }
+
+    @ViewBuilder
+    private var browserPairingSection: some View {
+        if environment.browserEndpoint.state == .running || environment.browserPairingBridge != nil {
+            Section {
+                if let bridge = environment.browserPairingBridge {
+                    browserPairingStatus(bridge)
+                } else {
+                    Button {
+                        startBrowserPairing()
+                    } label: {
+                        Label("Pair a browser tab", systemImage: "globe")
+                    }
+                }
+            } header: {
+                Text("Browser pairing")
+            } footer: {
+                Text("Creates a short-lived code over the browser endpoint pairing relay. A tab opened from the pairing URL joins this pairing; compare the verification code before trusting it.")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func browserPairingStatus(_ bridge: AdPairRelayBridge) -> some View {
+        if let pin = bridge.pin {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("PIN")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(ADTheme.textTertiary)
+                Text(pin)
+                    .font(.system(size: 34, weight: .bold, design: .monospaced))
+                    .tracking(6)
+                    .textSelection(.enabled)
+            }
+            .padding(.vertical, 6)
+        }
+
+        if let code = bridge.code {
+            Text(code)
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(ADTheme.textTertiary)
+                .lineLimit(4)
+                .textSelection(.enabled)
+
+            Button {
+                UIPasteboard.general.string = code
+                notice = "Browser pairing code copied."
+            } label: {
+                Label("Copy browser pairing code", systemImage: "doc.on.doc")
+            }
+        }
+
+        HStack {
+            Text("Status")
+            Spacer()
+            Text(browserBridgeTitle(bridge.state))
+                .foregroundStyle(ADTheme.textSecondary)
+        }
+
+        if bridge.state == .awaitingUserVerification,
+           let sas = bridge.shortAuthenticationString {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Verification code")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(ADTheme.textTertiary)
+                Text(sas)
+                    .font(.system(size: 32, weight: .bold, design: .monospaced))
+                    .tracking(5)
+                    .textSelection(.enabled)
+                Text("Both screens must show the same code.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ADTheme.textSecondary)
+            }
+            .padding(.vertical, 4)
+
+            TextField("Enter verification code", text: $verificationCode)
+                .keyboardType(.numberPad)
+                .font(.system(size: 18, design: .monospaced))
+
+            Button {
+                confirmBrowserBridge(bridge)
+            } label: {
+                Label("Confirm browser pairing", systemImage: "checkmark.shield")
+            }
+        }
+
+        Button(role: .destructive) {
+            environment.cancelBrowserPairingRelay()
+            verificationCode = ""
+        } label: {
+            Label("Cancel browser pairing", systemImage: "xmark.circle")
+        }
+    }
+
+    private func startBrowserPairing() {
+        notice = nil
+        errorMessage = nil
+        verificationCode = ""
+        do {
+            try environment.activateBrowserPairingRelay(mode: mode)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func confirmBrowserBridge(_ bridge: AdPairRelayBridge) {
+        notice = nil
+        errorMessage = nil
+        do {
+            _ = try bridge.confirmShortAuthenticationString(verificationCode)
+            notice = "Browser pairing verified. The browser peer is now trusted."
+            verificationCode = ""
+            refreshPeers()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func browserBridgeTitle(_ state: AdPairRelayBridge.State) -> String {
+        switch state {
+        case .idle: return "Idle"
+        case .waitingForResponse: return "Waiting for the browser tab"
+        case .awaitingVerifierResponse: return "Exchanging keys"
+        case .awaitingUserVerification: return "Awaiting verification"
+        case .completed: return "Trusted"
+        case .failed(let message): return "Failed: \(message)"
+        }
     }
 
     @ViewBuilder

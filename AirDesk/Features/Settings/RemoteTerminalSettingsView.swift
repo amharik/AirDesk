@@ -27,36 +27,69 @@ struct RemoteTerminalSettingsView: View {
             }
 
             Section {
-                TextField("Host", text: $settings.remoteTerminalHost)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                TextField("Port", value: $settings.remoteTerminalPort, format: .number)
-                    .keyboardType(.numberPad)
-                TextField("Username", text: $settings.remoteTerminalUsername)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                SecureField("Password", text: $settings.remoteTerminalPassword)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            } header: {
-                header("Server")
-            } footer: {
-                Text("The password is stored in the device Keychain when you apply these settings.")
-            }
+                Picker("Transport", selection: $settings.remoteTerminalTransport) {
+                    ForEach(RemoteTerminalTransport.allCases, id: \.self) { transport in
+                        Text(transport.title).tag(transport)
+                    }
+                }
+                .pickerStyle(.segmented)
 
-            Section {
-                TextField("ssh-ed25519 AAAA…", text: $settings.remoteTerminalHostKey, axis: .vertical)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .font(.system(size: 12, design: .monospaced))
-                    .lineLimit(3...6)
-                Text("Paste the server's full OpenSSH public host key. AirDesk refuses connections that do not match this pinned key.")
+                Text(settings.remoteTerminalTransport.detail)
                     .font(.system(size: 11.5))
                     .foregroundStyle(ADTheme.textTertiary)
                     .lineSpacing(1.5)
             } header: {
-                header("Pinned host key")
+                header("Transport")
+            }
+
+            if settings.remoteTerminalTransport == .ssh {
+                Section {
+                    TextField("Host", text: $settings.remoteTerminalHost)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    TextField("Port", value: $settings.remoteTerminalPort, format: .number)
+                        .keyboardType(.numberPad)
+                    TextField("Username", text: $settings.remoteTerminalUsername)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("Password", text: $settings.remoteTerminalPassword)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: {
+                    header("Server")
+                } footer: {
+                    Text("The password is stored in the device Keychain when you apply these settings.")
+                }
+
+                Section {
+                    TextField("ssh-ed25519 AAAA…", text: $settings.remoteTerminalHostKey, axis: .vertical)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(size: 12, design: .monospaced))
+                        .lineLimit(3...6)
+                    Text("Paste the server's full OpenSSH public host key. AirDesk refuses connections that do not match this pinned key.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ADTheme.textTertiary)
+                        .lineSpacing(1.5)
+                } header: {
+                    header("Pinned host key")
+                }
+            }
+
+            Section {
+                Toggle(isOn: $settings.terminalHostEnabled) {
+                    Label("Serve a terminal to paired devices", systemImage: "terminal")
+                        .foregroundStyle(.white.opacity(0.88))
+                }
+                .tint(ADTheme.accent)
+
+                Text("When enabled, a paired device can resume this device's persistent shell over the Iroh fabric. The shell keeps running while the peer is away and replays what you missed on return.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ADTheme.textTertiary)
+                    .lineSpacing(1.5)
+            } header: {
+                header("Terminal host")
             }
 
             Section {

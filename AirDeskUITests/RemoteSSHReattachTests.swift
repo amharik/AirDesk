@@ -63,7 +63,7 @@ final class RemoteSSHReattachTests: XCTestCase {
 
     private func openPreview(_ app: XCUIApplication) {
         XCTAssertTrue(
-            app.staticTexts["Desktop Preview"].waitForExistence(timeout: 120),
+            app.buttons["Close preview"].waitForExistence(timeout: 120),
             app.debugDescription
         )
     }

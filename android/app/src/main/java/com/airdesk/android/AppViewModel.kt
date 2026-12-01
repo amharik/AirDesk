@@ -316,7 +316,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var irohShortAuthenticationString by mutableStateOf<String?>(null)
         private set
-    var irohStatus by mutableStateOf("Iroh endpoint not started")
+    var irohStatus by mutableStateOf("Ready to pair.")
         private set
     var irohStatusIsError by mutableStateOf(false)
         private set
@@ -338,7 +338,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         cancelIrohPairing()
         irohRoleLabel = "Host"
         irohPairingMode = mode
-        irohStatus = "Starting direct Iroh endpoint..."
+        irohStatus = "Getting a code ready…"
         irohStatusIsError = false
         viewModelScope.launch {
             runCatching {
@@ -360,9 +360,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 irohVerificationCode = ""
                 irohShortAuthenticationString = null
                 irohStatus = if (mode == AdPairCodec.MODE_PIN) {
-                    "Share the pairing code and six-digit PIN with the other device."
+                    "Share the code and PIN with the other device."
                 } else {
-                    "Waiting for the other device to scan or paste the QR code over Iroh..."
+                    "Waiting for the other device to scan or paste the code."
                 }
                 launch {
                     runCatching {
@@ -381,7 +381,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val current = identity ?: return
         cancelIrohPairing()
         irohRoleLabel = "Controller"
-        irohStatus = "Connecting over Iroh..."
+        irohStatus = "Connecting…"
         irohStatusIsError = false
         viewModelScope.launch {
             runCatching {
@@ -416,7 +416,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     expectedEndpointId = binding.value,
                     initialMessage = response,
                 ) { refreshIrohState(it) }
-                irohStatus = "Connected over Iroh; compare the verification code."
+                irohStatus = "Connected. Compare the verification code."
             }.onFailure { reportIrohError(it) }
         }
     }
@@ -433,7 +433,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 container.workspaceSyncBootstrap.storePairingSyncKey(keys.transport.bytes)
             }.onSuccess {
-                irohStatus = "Direct pairing complete"
+                irohStatus = "Paired."
                 irohStatusIsError = false
                 refreshPeers()
             }.onFailure { reportIrohError(it) }
@@ -449,7 +449,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         irohRoleLabel = null
         irohVerificationCode = ""
         irohJoinPin = ""
-        irohStatus = "Iroh pairing cancelled"
+        irohStatus = "Pairing cancelled."
         irohStatusIsError = false
     }
 

@@ -311,7 +311,7 @@ private final class FakeRemoteTerminal: RemoteTerminalDriving {
     private(set) var resizeCount = 0
     private(set) var stopCount = 0
 
-    func start(configuration: SSHPTYConfiguration) async throws {
+    func start(configuration: SSHPTYConfiguration?) async throws {
         _ = configuration
         startCount += 1
         isRunning = true

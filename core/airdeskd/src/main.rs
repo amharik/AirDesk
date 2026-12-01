@@ -5,12 +5,13 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use airdeskd::{
-    serve_unix, Clock, Daemon, DaemonConfig, LeaseRegistry, PtyConfig, UnixPtySpawner,
+    serve_stdio, serve_unix, Clock, Daemon, DaemonConfig, LeaseRegistry, PtyConfig, UnixPtySpawner,
     DEFAULT_MAX_REPLAY_BYTES,
 };
 
 struct Options {
-    socket: PathBuf,
+    socket: Option<PathBuf>,
+    stdio: bool,
     shell: String,
     shell_args: Vec<String>,
     columns: u16,
@@ -58,8 +59,16 @@ fn main() {
     let now: Clock = Arc::new(epoch_millis);
     let daemon = Arc::new(Daemon::new(config, Arc::new(UnixPtySpawner), leases, now));
 
-    eprintln!("airdeskd listening on {}", options.socket.display());
-    if let Err(error) = serve_unix(&options.socket, daemon) {
+    if options.stdio {
+        if let Err(error) = serve_stdio(daemon) {
+            eprintln!("airdeskd stdio failed: {error}");
+            process::exit(1);
+        }
+        return;
+    }
+    let socket = options.socket.expect("socket is present without stdio");
+    eprintln!("airdeskd listening on {}", socket.display());
+    if let Err(error) = serve_unix(&socket, daemon) {
         eprintln!("airdeskd failed: {error}");
         process::exit(1);
     }
@@ -67,6 +76,7 @@ fn main() {
 
 fn parse_args() -> Result<Options, String> {
     let mut socket = None;
+    let mut stdio = false;
     let mut shell = env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
     let mut shell_args = Vec::new();
     let mut columns = 80;
@@ -87,6 +97,7 @@ fn parse_args() -> Result<Options, String> {
         };
         match argument.as_str() {
             "--socket" => socket = Some(PathBuf::from(value()?)),
+            "--stdio" => stdio = true,
             "--shell" => shell = value()?,
             "--cols" => columns = parse(value()?, "columns")?,
             "--rows" => rows = parse(value()?, "rows")?,
@@ -95,7 +106,7 @@ fn parse_args() -> Result<Options, String> {
             "--max-clients" => max_clients = parse(value()?, "max clients")?,
             "--help" | "-h" => {
                 println!(
-                    "airdeskd --socket PATH [--shell PATH] [--cols N] [--rows N]\n\
+                    "airdeskd (--socket PATH | --stdio) [--shell PATH] [--cols N] [--rows N]\n\
                      \x20        [--lease-file PATH] [--max-replay-bytes N] [--max-clients N] [-- ARGS...]"
                 );
                 process::exit(0);
@@ -103,12 +114,18 @@ fn parse_args() -> Result<Options, String> {
             _ => return Err(format!("unknown argument {argument}")),
         }
     }
-    let socket = socket.ok_or_else(|| "--socket PATH is required".to_string())?;
+    if stdio && socket.is_some() {
+        return Err("--stdio and --socket cannot be combined".to_string());
+    }
+    if !stdio && socket.is_none() {
+        return Err("--socket PATH or --stdio is required".to_string());
+    }
     if shell.is_empty() {
         return Err("invalid shell path".to_string());
     }
     Ok(Options {
         socket,
+        stdio,
         shell,
         shell_args,
         columns,

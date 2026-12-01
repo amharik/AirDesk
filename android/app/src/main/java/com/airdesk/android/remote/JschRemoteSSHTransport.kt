@@ -23,16 +23,18 @@ class JschRemoteSSHTransport : RemoteSSHTransport {
     ): RemoteSSHConnection {
         val normalized = configuration.validate()
         size.validate()
-        val pinned = PinnedHostKey.parse(normalized.hostKey)
+        val pinned = normalized.hostKey.takeIf { it.isNotEmpty() }?.let(PinnedHostKey::parse)
         val jsch = JSch()
-        jsch.hostKeyRepository = PinnedHostKeyRepository(pinned)
+        if (pinned != null) {
+            jsch.hostKeyRepository = PinnedHostKeyRepository(pinned)
+        }
         var session: Session? = null
         var channel: TerminalChannel? = null
         var channelRequested = false
         try {
             session = jsch.getSession(normalized.username, normalized.host, normalized.port)
             session.setPassword(normalized.password)
-            session.setConfig("StrictHostKeyChecking", "yes")
+            session.setConfig("StrictHostKeyChecking", if (pinned != null) "yes" else "no")
             session.setConfig("PreferredAuthentications", "password,keyboard-interactive")
             session.setServerAliveInterval(30_000)
             session.setServerAliveCountMax(3)

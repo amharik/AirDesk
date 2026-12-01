@@ -27,7 +27,15 @@ class AirDeskApplication : Application() {
         super.onCreate()
         IrohAndroid.installAndroidContext(this)
         if (BuildConfig.DEBUG) {
-            Log.d("CoreFFISmoke", "${CoreFFISmoke.label()} abi=${CoreFFISmoke.isCurrentAbiCompatible()}")
+            val label = CoreFFISmoke.label()
+            if (label == null) {
+                Log.d("CoreFFISmoke", "shared core unavailable for this ABI; using native fallbacks")
+            } else {
+                Log.d(
+                    "CoreFFISmoke",
+                    "$label abi=${CoreFFISmoke.isCurrentAbiCompatible()}",
+                )
+            }
         }
     }
 

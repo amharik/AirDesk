@@ -103,7 +103,7 @@ fun RemoteTerminalSettingsDialog(
                     value = password,
                     onValueChange = { password = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Password") },
+                    label = { Text("Password (optional)") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                 )
@@ -111,7 +111,7 @@ fun RemoteTerminalSettingsDialog(
                     value = hostKey,
                     onValueChange = { hostKey = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Pinned OpenSSH host key") },
+                    label = { Text("Pinned OpenSSH host key (optional)") },
                     minLines = 2,
                 )
                 OutlinedTextField(

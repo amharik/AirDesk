@@ -32,7 +32,10 @@ import com.airdesk.android.ui.components.SectionCard
 import com.airdesk.android.ui.formatEpochMillis
 
 @Composable
-fun DiagnosticsScreen(viewModel: AppViewModel) {
+fun DiagnosticsScreen(
+    viewModel: AppViewModel,
+    onBack: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val identity = viewModel.identity
     val webViewPackage = remember {
@@ -47,12 +50,22 @@ fun DiagnosticsScreen(viewModel: AppViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Diagnostics", style = MaterialTheme.typography.headlineMedium)
+        if (onBack != null) {
+            TextButton(onClick = onBack) {
+                Text("Back")
+            }
+        }
+        Text("Help & diagnostics", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            "Share this screen with support if something goes wrong.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
-        SectionCard(title = "Identity") {
+        SectionCard(title = "This device") {
             if (viewModel.identityError != null) {
                 Text(
                     "Identity error: ${viewModel.identityError}",
@@ -84,7 +97,7 @@ fun DiagnosticsScreen(viewModel: AppViewModel) {
 
         SectionCard(
             title = "Pairing",
-            subtitle = "Truthful baseline status. This is not a completed pairing protocol.",
+            subtitle = "Connection details for support.",
         ) {
             LabeledValue("AD-PAIR-1 / SPAKE2+", "primitive, coordinator and wire session ready")
             LabeledValue("Session keys / channel binding", "derived; transport not connected")
@@ -97,8 +110,8 @@ fun DiagnosticsScreen(viewModel: AppViewModel) {
         }
 
         SectionCard(
-            title = "Canonical ADFP",
-            subtitle = "FlatBuffers encode/decode diagnostics. No network transport or pairing crypto is active.",
+            title = "Data format",
+            subtitle = "Advanced details for support.",
         ) {
             LabeledValue("Envelope version", viewModel.adfpVersion)
             LabeledValue("File identifier", AdfpProtocol.FILE_IDENTIFIER)
@@ -129,7 +142,7 @@ fun DiagnosticsScreen(viewModel: AppViewModel) {
             )
         }
 
-        SectionCard(title = "Capabilities") {
+        SectionCard(title = "Abilities") {
             LabeledValue("Descriptors", viewModel.capabilities.size.toString())
             LabeledValue(
                 "Available",
@@ -147,7 +160,7 @@ fun DiagnosticsScreen(viewModel: AppViewModel) {
             LabeledValue("Filesystem scope", "app-private only; no device-wide filesystem")
         }
 
-        SectionCard(title = "Presentation") {
+        SectionCard(title = "Desktop") {
             LabeledValue("Asset origin", "https://appassets.androidplatform.net")
             LabeledValue("Asset path", "/assets/DesktopShell/")
             LabeledValue("Loading mode", "WebViewAssetLoader")
@@ -169,8 +182,8 @@ fun DiagnosticsScreen(viewModel: AppViewModel) {
         }
 
         SectionCard(
-            title = "Shared core cutover",
-            subtitle = "Requested paths persist. Unavailable or review-gated core paths fall back to native.",
+            title = "Desktop engine",
+            subtitle = "Advanced engine status.",
         ) {
             viewModel.coreCutover.forEach { selection ->
                 Text(
@@ -200,7 +213,7 @@ fun DiagnosticsScreen(viewModel: AppViewModel) {
             }
         }
 
-        SectionCard(title = "Security baseline") {
+        SectionCard(title = "Security") {
             Text(
                 "P-256 key is generated in Android Keystore and the private key is non-extractable. " +
                     "This build makes no claims about AD-PAIR-1, SPAKE2+, session authentication, " +
