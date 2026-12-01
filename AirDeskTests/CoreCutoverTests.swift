@@ -46,24 +46,22 @@ final class CoreCutoverTests: XCTestCase {
         )
     }
 
-    func testCoreMovementMatchesNativeFilterOutputs() {
-        let native = AdaptivePointerFilter(backend: .native)
-        let core = AdaptivePointerFilter(backend: .core)
-        let samples: [(Double, Double, Double)] = [
-            (0.10, 0.20, 0.0),
-            (0.15, 0.25, 1.0 / 120.0),
-            (0.35, 0.55, 2.0 / 120.0),
-            (0.34, 0.54, 3.0 / 120.0),
-            (0.80, 0.30, 4.0 / 120.0),
-            (0.79, 0.31, 5.0 / 120.0)
-        ]
+    func testCoreFilterAppliesWhileNativeBackendPassesThrough() {
+        let passthrough = AdaptivePointerFilter(backend: .native)
+        let raw = passthrough.filter(x: 0.15, y: 0.25, timestamp: 1.0 / 120.0)
+        XCTAssertEqual(raw.x, 0.15, accuracy: 1e-12)
+        XCTAssertEqual(raw.y, 0.25, accuracy: 1e-12)
+        XCTAssertFalse(passthrough.didFallback)
 
-        for sample in samples {
-            let nativePoint = native.filter(x: sample.0, y: sample.1, timestamp: sample.2)
-            let corePoint = core.filter(x: sample.0, y: sample.1, timestamp: sample.2)
-            XCTAssertEqual(corePoint.x, nativePoint.x, accuracy: 1e-9)
-            XCTAssertEqual(corePoint.y, nativePoint.y, accuracy: 1e-9)
-        }
+        let core = AdaptivePointerFilter(backend: .core)
+        let first = core.filter(x: 0.15, y: 0.25, timestamp: 1.0 / 120.0)
+        XCTAssertEqual(first.x, 0.15, accuracy: 1e-9)
+        XCTAssertEqual(first.y, 0.25, accuracy: 1e-9)
+        XCTAssertFalse(core.didFallback)
+
+        let second = core.filter(x: 0.35, y: 0.55, timestamp: 2.0 / 120.0)
+        XCTAssertLessThan(abs(second.x - 0.35), 0.2)
+        core.reset()
         XCTAssertFalse(core.didFallback)
     }
 

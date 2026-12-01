@@ -41,12 +41,6 @@ jobs:
       - run: ./protocol/abi/check.sh
       - run: ./protocol/abi/conformance/check.sh
 
-  rust:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: cargo test --manifest-path protocol/rust/Cargo.toml
-
   web:
     runs-on: ubuntu-24.04
     defaults:

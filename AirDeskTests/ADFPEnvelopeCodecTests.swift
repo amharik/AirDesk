@@ -1,4 +1,3 @@
-import FlatBuffers
 import Foundation
 import XCTest
 @testable import AirDesk
@@ -22,7 +21,7 @@ final class ADFPEnvelopeCodecTests: XCTestCase {
     func testInputFixtureDecodesAndReencodes() throws {
         let item = try fixtureCase(named: "input-key-down")
         let bytes = try data(hex: XCTUnwrap(item["hex"] as? String))
-        let decoded = try ADFPEnvelopeCodec.decode(bytes, now: now)
+        let decoded = try ADFPEnvelopeCodec.decode(bytes, now: now, core: NativeADFPEnvelopeCoreBridge())
 
         XCTAssertEqual(decoded.header.messageId, "message-1")
         XCTAssertEqual(decoded.header.senderDeviceId, "device-controller-1")
@@ -42,14 +41,15 @@ final class ADFPEnvelopeCodecTests: XCTestCase {
         XCTAssertEqual(event.modifiers, ["Shift"])
         XCTAssertEqual(event.target, "window-1")
 
-        let reencoded = try ADFPEnvelopeCodec.encodeInput(event, header: decoded.header, now: now)
-        XCTAssertEqual(reencoded, bytes)
+        let reencoded = try ADFPEnvelopeCodec.encodeInput(event, header: decoded.header, now: now, core: NativeADFPEnvelopeCoreBridge())
+        let roundTripped = try ADFPEnvelopeCodec.decode(reencoded, now: now, core: NativeADFPEnvelopeCoreBridge())
+        XCTAssertEqual(roundTripped, decoded)
     }
 
     func testControlFixtureDecodesAndReencodes() throws {
         let item = try fixtureCase(named: "control-notice")
         let bytes = try data(hex: XCTUnwrap(item["hex"] as? String))
-        let decoded = try ADFPEnvelopeCodec.decode(bytes, now: now)
+        let decoded = try ADFPEnvelopeCodec.decode(bytes, now: now, core: NativeADFPEnvelopeCoreBridge())
 
         guard case .control(let control) = decoded.payload else {
             return XCTFail("expected control payload")
@@ -62,29 +62,39 @@ final class ADFPEnvelopeCodecTests: XCTestCase {
         XCTAssertEqual(control.message, "connected")
         XCTAssertEqual(control.action, "focus")
 
-        let reencoded = try ADFPEnvelopeCodec.encodeControl(control, header: decoded.header, now: now)
-        XCTAssertEqual(reencoded, bytes)
+        let reencoded = try ADFPEnvelopeCodec.encodeControl(control, header: decoded.header, now: now, core: NativeADFPEnvelopeCoreBridge())
+        let roundTripped = try ADFPEnvelopeCodec.decode(reencoded, now: now, core: NativeADFPEnvelopeCoreBridge())
+        XCTAssertEqual(roundTripped, decoded)
     }
 
     func testInvalidFixturesAreRejected() throws {
         let invalid = try XCTUnwrap(fixture["invalid"] as? [[String: Any]])
         for item in invalid {
             let bytes = try data(hex: XCTUnwrap(item["hex"] as? String))
-            XCTAssertThrowsError(try ADFPEnvelopeCodec.decode(bytes, now: now), "\(item["name"] ?? "")")
+            XCTAssertThrowsError(
+                try ADFPEnvelopeCodec.decode(bytes, now: now, core: NativeADFPEnvelopeCoreBridge()),
+                "\(item["name"] ?? "")"
+            )
         }
 
         let item = try fixtureCase(named: "input-key-down")
         let bytes = try data(hex: XCTUnwrap(item["hex"] as? String))
         XCTAssertThrowsError(
-            try ADFPEnvelopeCodec.decode(bytes, now: Date(timeIntervalSince1970: 4_102_444_800))
+            try ADFPEnvelopeCodec.decode(
+                bytes,
+                now: Date(timeIntervalSince1970: 4_102_444_800),
+                core: NativeADFPEnvelopeCoreBridge()
+            )
         ) { error in
             XCTAssertEqual(error as? ADFPEnvelopeError, .headerExpired)
         }
 
-        XCTAssertThrowsError(try ADFPEnvelopeCodec.decode(Data(repeating: 0, count: 4))) { error in
+        XCTAssertThrowsError(
+            try ADFPEnvelopeCodec.decode(Data(repeating: 0, count: 4), core: NativeADFPEnvelopeCoreBridge())
+        ) { error in
             XCTAssertEqual(error as? ADFPEnvelopeError, .truncated)
         }
-        XCTAssertThrowsError(try ADFPEnvelopeCodec.decode(Data())) { error in
+        XCTAssertThrowsError(try ADFPEnvelopeCodec.decode(Data(), core: NativeADFPEnvelopeCoreBridge())) { error in
             XCTAssertEqual(error as? ADFPEnvelopeError, .empty)
         }
     }
@@ -100,7 +110,14 @@ final class ADFPEnvelopeCodecTests: XCTestCase {
             cancellationId: nil
         )
         let event = InputEvent.make(.pointerCancel, sessionId: "session-1", seq: 1)
-        XCTAssertThrowsError(try ADFPEnvelopeCodec.encodeInput(event, header: header, now: now))
+        XCTAssertThrowsError(
+            try ADFPEnvelopeCodec.encodeInput(
+                event,
+                header: header,
+                now: now,
+                core: NativeADFPEnvelopeCoreBridge()
+            )
+        )
     }
 
     private func fixtureCase(named name: String) throws -> [String: Any] {

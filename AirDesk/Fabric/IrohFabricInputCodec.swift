@@ -6,6 +6,7 @@ struct IrohFabricInputPacket: Sendable, Equatable {
 }
 
 enum IrohFabricInputCodec {
+    private static let core = createADFPEnvelopeCoreBridge()
     static func encode(
         _ event: InputEvent,
         header: ADFPHeader? = nil,
@@ -50,7 +51,7 @@ enum IrohFabricInputCodec {
     static func decodeReliable(_ message: IrohFabricMessage, now: Date = Date()) throws -> InputEvent? {
         guard case .reliable(let channel, let payload) = message else { return nil }
         guard channel == .inputEdges || channel == .control else { return nil }
-        let envelope = try ADFPEnvelopeCodec.decode(payload, now: now)
+        let envelope = try ADFPEnvelopeCodec.decode(payload, now: now, core: requireCore())
         guard case .input(let event) = envelope.payload else { return nil }
         return try event.validated()
     }
@@ -61,7 +62,12 @@ enum IrohFabricInputCodec {
         now: Date
     ) throws -> Data {
         guard let header else { throw ADFPEnvelopeError.headerMissing }
-        return try ADFPEnvelopeCodec.encodeInput(event, header: header, now: now)
+        return try ADFPEnvelopeCodec.encodeInput(event, header: header, now: now, core: requireCore())
+    }
+
+    private static func requireCore() throws -> ADFPEnvelopeCoreBridge {
+        guard let core else { throw ADFPEnvelopeError.coreUnavailable }
+        return core
     }
 
     static func decodeMovement(

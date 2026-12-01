@@ -1,11 +1,9 @@
 package com.airdesk.android.protocol
 
 import AirDesk.Protocol.ControlHeader as FlatControlHeader
-import AirDesk.Protocol.ControlMessage as FlatControlMessage
 import AirDesk.Protocol.DisplaySession as FlatDisplaySession
 import AirDesk.Protocol.Envelope as FlatEnvelope
 import AirDesk.Protocol.FabricPayload as FlatFabricPayload
-import AirDesk.Protocol.InputEvent as FlatInputEvent
 import AirDesk.Protocol.MessagePayload as FlatMessagePayload
 import AirDesk.Protocol.Qid as FlatQid
 import AirDesk.Protocol.ResourceAttach as FlatResourceAttach
@@ -265,31 +263,25 @@ class AdfpFabricSession {
     fun encode(
         payload: AdfpSessionPayload,
         header: AdfpControlHeader,
-        core: AdfpEnvelopeCoreBridge? = null,
+        core: AdfpEnvelopeCoreBridge,
     ): ByteArray = encode(channelFor(payload), payload, header, core)
 
     fun encode(
         channel: IrohFabricChannel,
         payload: AdfpSessionPayload,
         header: AdfpControlHeader,
-        core: AdfpEnvelopeCoreBridge? = null,
+        core: AdfpEnvelopeCoreBridge,
     ): ByteArray {
         requireAllowed(channel, payload)
-        if (core != null) {
-            val coreBytes = when (payload) {
-                is AdfpSessionPayload.Input -> encodeCoreOrNull(core, payload.event, header)
-                is AdfpSessionPayload.Control -> encodeCoreOrNull(core, payload.message, header)
-                else -> null
-            }
-            if (coreBytes != null) return coreBytes
-        }
         val bytes = when (payload) {
             is AdfpSessionPayload.Identity ->
                 AdfpProtocol.encodeDeviceIdentity(header, payload.identity)
             is AdfpSessionPayload.CapabilityDescriptor ->
                 AdfpProtocol.encodeCapabilityDescriptor(header, payload.descriptor)
-            is AdfpSessionPayload.Input -> encodeInput(header, payload.event)
-            is AdfpSessionPayload.Control -> encodeControl(header, payload.message)
+            is AdfpSessionPayload.Input ->
+                encodeCoreEnvelope(core) { AdfpEnvelopeJson.inputEnvelopeJson(payload.event, header) }
+            is AdfpSessionPayload.Control ->
+                encodeCoreEnvelope(core) { AdfpEnvelopeJson.controlEnvelopeJson(payload.message, header) }
             is AdfpSessionPayload.Display -> encodeDisplay(header, payload.session)
             is AdfpSessionPayload.Sync -> encodeSync(header, payload.record)
             is AdfpSessionPayload.Resource -> encodeResource(header, payload.rpc)
@@ -298,28 +290,17 @@ class AdfpFabricSession {
         return bytes
     }
 
-    private fun encodeCoreOrNull(
-        core: AdfpEnvelopeCoreBridge,
-        event: AdfpInputEvent,
-        header: AdfpControlHeader,
-    ): ByteArray? = encodeCoreOrNull(core) { AdfpEnvelopeJson.inputEnvelopeJson(event, header) }
-
-    private fun encodeCoreOrNull(
-        core: AdfpEnvelopeCoreBridge,
-        message: AdfpControlMessage,
-        header: AdfpControlHeader,
-    ): ByteArray? = encodeCoreOrNull(core) { AdfpEnvelopeJson.controlEnvelopeJson(message, header) }
-
-    private inline fun encodeCoreOrNull(
+    private inline fun encodeCoreEnvelope(
         core: AdfpEnvelopeCoreBridge,
         envelopeJson: () -> String,
-    ): ByteArray? = try {
-        core.encode(envelopeJson(), nowEpochMillis())
-    } catch (error: AdfpException) {
-        throw error
-    } catch (error: Exception) {
-        null
-    }
+    ): ByteArray =
+        try {
+            core.encode(envelopeJson(), nowEpochMillis())
+        } catch (error: AdfpException) {
+            throw error
+        } catch (error: Exception) {
+            throw AdfpException(AdfpError.MALFORMED, "core ADFP encode failed", error)
+        }
 
     private fun nowEpochMillis(): ULong = System.currentTimeMillis().toULong()
 
@@ -346,20 +327,18 @@ class AdfpFabricSession {
         channel: IrohFabricChannel,
         bytes: ByteArray,
         nowEpochMillis: ULong = System.currentTimeMillis().toULong(),
-        core: AdfpEnvelopeCoreBridge? = null,
+        core: AdfpEnvelopeCoreBridge,
     ): AdfpSessionPayload {
-        if (core != null) {
-            val corePayload = try {
-                decodeCore(core, bytes, nowEpochMillis)
-            } catch (error: AdfpException) {
-                throw error
-            } catch (error: Exception) {
-                null
-            }
-            if (corePayload != null) {
-                requireAllowed(channel, corePayload)
-                return corePayload
-            }
+        val corePayload = try {
+            decodeCore(core, bytes, nowEpochMillis)
+        } catch (error: AdfpException) {
+            throw error
+        } catch (error: Exception) {
+            null
+        }
+        if (corePayload != null) {
+            requireAllowed(channel, corePayload)
+            return corePayload
         }
         val envelope = decodeEnvelope(bytes, nowEpochMillis)
         val payload = try {
@@ -379,16 +358,11 @@ class AdfpFabricSession {
                         )
                     AdfpSessionPayload.CapabilityDescriptor(descriptor)
                 }
-                envelope.payloadType == FlatMessagePayload.InputEvent -> {
-                    val input = envelope.payload(FlatInputEvent()) as? FlatInputEvent
-                        ?: throw AdfpException(AdfpError.MALFORMED, "InputEvent payload is missing")
-                    AdfpSessionPayload.Input(readInput(input))
-                }
-                envelope.payloadType == FlatMessagePayload.ControlMessage -> {
-                    val control = envelope.payload(FlatControlMessage()) as? FlatControlMessage
-                        ?: throw AdfpException(AdfpError.MALFORMED, "ControlMessage payload is missing")
-                    AdfpSessionPayload.Control(readControl(control))
-                }
+                envelope.payloadType == FlatMessagePayload.InputEvent || envelope.payloadType == FlatMessagePayload.ControlMessage ->
+                    throw AdfpException(
+                        AdfpError.MALFORMED,
+                        "ADFP envelope Input/Control payloads require the core codec",
+                    )
                 envelope.fabricPayloadType == FlatFabricPayload.DisplaySession -> {
                     val display = envelope.fabricPayload(FlatDisplaySession()) as? FlatDisplaySession
                         ?: throw AdfpException(AdfpError.MALFORMED, "DisplaySession payload is missing")
@@ -423,7 +397,7 @@ class AdfpFabricSession {
 
     fun dispatch(
         incoming: FabricIncoming,
-        core: AdfpEnvelopeCoreBridge? = null,
+        core: AdfpEnvelopeCoreBridge,
     ): AdfpSessionPayload? = when (incoming) {
         is FabricIncoming.Reliable -> decode(incoming.channel, incoming.payload, core = core)
         is FabricIncoming.Movement -> null
@@ -465,76 +439,6 @@ class AdfpFabricSession {
                 "${payload::class.simpleName} is not valid on channel ${channel.name}",
             )
         }
-    }
-
-    private fun encodeInput(header: AdfpControlHeader, event: AdfpInputEvent): ByteArray {
-        val builder = FlatBufferBuilder(1024)
-        val sessionIdOffset = builder.createString(event.sessionId)
-        val keyOffset = event.key.stringOffset(builder)
-        val codeOffset = event.code.stringOffset(builder)
-        val textOffset = event.text.stringOffset(builder)
-        val targetOffset = event.target.stringOffset(builder)
-        val modifierOffsets = event.modifiers.map { builder.createString(it) }.toIntArray()
-        val modifiersOffset = if (modifierOffsets.isEmpty()) {
-            0
-        } else {
-            FlatInputEvent.createModifiersVector(builder, modifierOffsets)
-        }
-        val payloadOffset = FlatInputEvent.createInputEvent(
-            builder = builder,
-            version = event.version,
-            type = event.type,
-            sessionIdOffset = sessionIdOffset,
-            generation = event.generation,
-            seq = event.seq,
-            timestamp = event.timestamp,
-            x = event.x,
-            y = event.y,
-            dx = event.dx,
-            dy = event.dy,
-            button = event.button,
-            clickCount = event.clickCount,
-            keyOffset = keyOffset,
-            codeOffset = codeOffset,
-            modifiersOffset = modifiersOffset,
-            textOffset = textOffset,
-            width = event.width,
-            height = event.height,
-            targetOffset = targetOffset,
-        )
-        val headerOffset = buildHeader(builder, header)
-        FlatEnvelope.startEnvelope(builder)
-        FlatEnvelope.addVersion(builder, AdfpProtocol.VERSION)
-        FlatEnvelope.addHeader(builder, headerOffset)
-        FlatEnvelope.addPayloadType(builder, FlatMessagePayload.InputEvent)
-        FlatEnvelope.addPayload(builder, payloadOffset)
-        return finish(builder)
-    }
-
-    private fun encodeControl(header: AdfpControlHeader, message: AdfpControlMessage): ByteArray {
-        val builder = FlatBufferBuilder(1024)
-        val payloadOffset = FlatControlMessage.createControlMessage(
-            builder = builder,
-            version = message.version,
-            type = message.type,
-            sessionIdOffset = builder.createString(message.sessionId),
-            generation = message.generation,
-            seq = message.seq,
-            timestamp = message.timestamp,
-            appearanceOffset = message.appearance.stringOffset(builder),
-            messageOffset = message.message.stringOffset(builder),
-            actionOffset = message.action.stringOffset(builder),
-            width = message.width,
-            height = message.height,
-            codeOffset = message.code.stringOffset(builder),
-        )
-        val headerOffset = buildHeader(builder, header)
-        FlatEnvelope.startEnvelope(builder)
-        FlatEnvelope.addVersion(builder, AdfpProtocol.VERSION)
-        FlatEnvelope.addHeader(builder, headerOffset)
-        FlatEnvelope.addPayloadType(builder, FlatMessagePayload.ControlMessage)
-        FlatEnvelope.addPayload(builder, payloadOffset)
-        return finish(builder)
     }
 
     private fun encodeDisplay(header: AdfpControlHeader, session: AdfpDisplaySession): ByteArray {
@@ -691,45 +595,6 @@ class AdfpFabricSession {
         FlatEnvelope.addFabricPayload(builder, rpcOffset)
         return finish(builder)
     }
-
-    private fun readInput(input: FlatInputEvent): AdfpInputEvent = AdfpInputEvent(
-        version = input.version,
-        type = input.type,
-        sessionId = requiredString(input.sessionId, "InputEvent.sessionId", 256),
-        generation = input.generation,
-        seq = input.seq,
-        timestamp = input.timestamp,
-        x = input.x,
-        y = input.y,
-        dx = input.dx,
-        dy = input.dy,
-        button = input.button,
-        clickCount = input.clickCount,
-        key = optionalString(input.key, "InputEvent.key", 256),
-        code = optionalString(input.code, "InputEvent.code", 256),
-        modifiers = stringVector("InputEvent.modifiers", input.modifiersLength) {
-            input.modifiers(it)
-        },
-        text = optionalString(input.text, "InputEvent.text", 4096),
-        width = input.width,
-        height = input.height,
-        target = optionalString(input.target, "InputEvent.target", 256),
-    )
-
-    private fun readControl(control: FlatControlMessage): AdfpControlMessage = AdfpControlMessage(
-        version = control.version,
-        type = control.type,
-        sessionId = requiredString(control.sessionId, "ControlMessage.sessionId", 256),
-        generation = control.generation,
-        seq = control.seq,
-        timestamp = control.timestamp,
-        appearance = optionalString(control.appearance, "ControlMessage.appearance", 256),
-        message = optionalString(control.message, "ControlMessage.message", 4096),
-        action = optionalString(control.action, "ControlMessage.action", 256),
-        width = control.width,
-        height = control.height,
-        code = optionalString(control.code, "ControlMessage.code", 256),
-    )
 
     private fun readDisplay(display: FlatDisplaySession): AdfpDisplaySession =
         AdfpDisplaySession(

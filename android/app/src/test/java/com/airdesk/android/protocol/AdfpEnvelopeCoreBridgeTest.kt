@@ -122,20 +122,21 @@ class AdfpEnvelopeCoreBridgeTest {
     }
 
     @Test
-    fun sessionEncodeFallsBackToNativeWhenTheCoreBridgeFails() {
+    fun sessionEncodeRejectsInputWhenTheCoreBridgeFails() {
         val event = fixtureInputEvent()
         val core = failingCore()
 
-        val encoded = session.encode(IrohFabricChannel.INPUT_EDGES, AdfpSessionPayload.Input(event), header, core)
-        val decoded = session.decode(IrohFabricChannel.INPUT_EDGES, encoded, now) as AdfpSessionPayload.Input
-        assertEquals(event, decoded.event)
+        val error = assertThrows(AdfpException::class.java) {
+            session.encode(IrohFabricChannel.INPUT_EDGES, AdfpSessionPayload.Input(event), header, core)
+        }
+        assertEquals(AdfpError.MALFORMED, error.reason)
     }
 
     @Test
-    fun sessionDecodePrefersTheCoreBridgeAndFallsBackWhenItFails() {
+    fun sessionDecodeRejectsInputEnvelopesWhenTheCoreBridgeFails() {
         val event = fixtureInputEvent()
-        val native = session.encode(IrohFabricChannel.INPUT_EDGES, AdfpSessionPayload.Input(event), header)
         val decodedJson = AdfpEnvelopeJson.inputEnvelopeJson(event, header)
+        val bytes = decodedJson.toByteArray()
         val core = object : AdfpEnvelopeCoreBridge {
             override fun encode(envelopeJson: String, nowEpochMillis: ULong): ByteArray =
                 throw UnsupportedOperationException()
@@ -143,16 +144,12 @@ class AdfpEnvelopeCoreBridgeTest {
             override fun decode(data: ByteArray, nowEpochMillis: ULong): String = decodedJson
         }
 
-        val viaCore = session.decode(IrohFabricChannel.INPUT_EDGES, native, now, core) as AdfpSessionPayload.Input
+        val viaCore = session.decode(IrohFabricChannel.INPUT_EDGES, bytes, now, core) as AdfpSessionPayload.Input
         assertEquals(event, viaCore.event)
 
-        val viaNative = session.decode(
-            IrohFabricChannel.INPUT_EDGES,
-            native,
-            now,
-            failingCore(),
-        ) as AdfpSessionPayload.Input
-        assertEquals(event, viaNative.event)
+        assertThrows(AdfpException::class.java) {
+            session.decode(IrohFabricChannel.INPUT_EDGES, bytes, now, failingCore())
+        }
     }
 
     @Test
