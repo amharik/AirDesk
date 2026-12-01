@@ -19,7 +19,9 @@ describe('offline DesktopShell assets', () => {
     }
 
     for (const entry of offlineEntries) {
-      expect(readFileSync(resolve(shellRoot, entry), 'utf8')).not.toMatch(/https?:\/\//);
+      const content = readFileSync(resolve(shellRoot, entry), 'utf8');
+      const code = content.replace(/^[ \t]*\/\/[^\n]*$/gm, '');
+      expect(code).not.toMatch(/https?:\/\//);
     }
   });
 

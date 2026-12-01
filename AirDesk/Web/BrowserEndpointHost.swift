@@ -4,6 +4,7 @@ import OSLog
 
 struct BrowserEndpointHostConfiguration: Sendable {
     static let defaultPath = "/endpoint"
+    static let defaultPairingPath = "/pairing"
 
     var path: String
     var port: UInt16
@@ -14,6 +15,7 @@ struct BrowserEndpointHostConfiguration: Sendable {
     var heartbeatTimeout: TimeInterval
     var handshakeTimeout: TimeInterval
     var maximumMessageBytes: Int
+    var pairingPath: String?
 
     init(
         token: String,
@@ -24,7 +26,8 @@ struct BrowserEndpointHostConfiguration: Sendable {
         heartbeatInterval: TimeInterval = 15,
         heartbeatTimeout: TimeInterval = 45,
         handshakeTimeout: TimeInterval = 10,
-        maximumMessageBytes: Int = 64 * 1024
+        maximumMessageBytes: Int = 64 * 1024,
+        pairingPath: String? = BrowserEndpointHostConfiguration.defaultPairingPath
     ) {
         self.token = token
         self.tokenExpiresAt = tokenExpiresAt
@@ -35,6 +38,7 @@ struct BrowserEndpointHostConfiguration: Sendable {
         self.heartbeatTimeout = heartbeatTimeout
         self.handshakeTimeout = handshakeTimeout
         self.maximumMessageBytes = maximumMessageBytes
+        self.pairingPath = pairingPath
     }
 }
 
@@ -96,6 +100,18 @@ struct BrowserEndpointSurfaceFrame: Equatable, Sendable {
     let payloadBase64: String
 }
 
+struct BrowserEndpointVideoFrame: Equatable, Sendable {
+    let workspaceId: String
+    let revision: UInt64
+    let codec: String
+    let payloadBase64: String
+    let keyFrame: Bool
+    let timestampMicros: Int64
+    let descriptionBase64: String?
+    let codedWidth: Int
+    let codedHeight: Int
+}
+
 enum BrowserEndpointRegistrationResult {
     case accepted(BrowserEndpointRegistration)
     case rejected(BrowserEndpointWireErrorCode, String)
@@ -121,6 +137,7 @@ final class BrowserEndpointHost: @unchecked Sendable {
     var onDisplayRegistered: ((BrowserEndpointRegistration) -> Void)?
     var onDisplayUpdated: ((BrowserEndpointDisplayUpdate) -> Void)?
     var onConnectionClosed: ((UUID) -> Void)?
+    var onPairingText: ((String) -> Void)?
 
     init(configuration: BrowserEndpointHostConfiguration) throws {
         guard BrowserEndpointValidation.isValidPath(configuration.path) else {
@@ -148,7 +165,8 @@ final class BrowserEndpointHost: @unchecked Sendable {
             path: configuration.path,
             token: configuration.token,
             tokenExpiresAt: configuration.tokenExpiresAt,
-            allowedOrigin: origin
+            allowedOrigin: origin,
+            pairingPath: configuration.pairingPath
         )
     }
 
@@ -321,6 +339,85 @@ final class BrowserEndpointHost: @unchecked Sendable {
         return delivered
     }
 
+    @discardableResult
+    func broadcastVideo(_ frame: BrowserEndpointVideoFrame) -> Int {
+        guard !frame.codec.isEmpty,
+              frame.codec.count <= 64,
+              !frame.payloadBase64.isEmpty,
+              frame.payloadBase64.utf8.count <= 8 * 1_024 * 1_024,
+              (1...100_000).contains(frame.codedWidth),
+              (1...100_000).contains(frame.codedHeight),
+              frame.descriptionBase64.map({ $0.utf8.count <= 65_536 }) ?? true else {
+            return 0
+        }
+
+        stateLock.lock()
+        let targets = activeRegistrations.values.compactMap { registration -> (BrowserEndpointRegistration, BrowserEndpointConnection)? in
+            guard registration.workspaceId == frame.workspaceId,
+                  let connection = connections[registration.connectionId] else {
+                return nil
+            }
+            return (registration, connection)
+        }
+        stateLock.unlock()
+
+        var delivered = 0
+        for (registration, connection) in targets {
+            var message: [String: Any] = [
+                "type": "display.video",
+                "workspaceId": registration.workspaceId,
+                "displaySessionId": registration.displaySessionId,
+                "generation": registration.generation,
+                "revision": frame.revision,
+                "mimeType": "video/h264",
+                "codec": frame.codec,
+                "data": frame.payloadBase64,
+                "keyFrame": frame.keyFrame,
+                "timestampMicros": frame.timestampMicros,
+                "codedWidth": frame.codedWidth,
+                "codedHeight": frame.codedHeight
+            ]
+            if let description = frame.descriptionBase64 {
+                message["description"] = description
+            }
+            guard let encoded = try? JSONSerialization.data(withJSONObject: message),
+                  let text = String(data: encoded, encoding: .utf8) else {
+                continue
+            }
+            connection.sendText(text)
+            delivered += 1
+        }
+        return delivered
+    }
+
+    private func relayPairingSignal(from connectionId: UUID, text: String) {
+        guard !text.isEmpty,
+              text.utf8.count <= 64 * 1024 else {
+            return
+        }
+        onPairingText?(text)
+        deliverPairingText(text, excluding: connectionId)
+    }
+
+    func broadcastPairingText(_ text: String) {
+        guard !text.isEmpty,
+              text.utf8.count <= 64 * 1024 else {
+            return
+        }
+        deliverPairingText(text, excluding: nil)
+    }
+
+    private func deliverPairingText(_ text: String, excluding sender: UUID?) {
+        stateLock.lock()
+        let targets = connections.compactMap { key, connection in
+            key != sender && activeRegistrations[key] == nil ? connection : nil
+        }
+        stateLock.unlock()
+        for connection in targets {
+            connection.sendText(text)
+        }
+    }
+
     deinit {
         listener?.cancel()
         stateLock.lock()
@@ -364,6 +461,9 @@ final class BrowserEndpointHost: @unchecked Sendable {
             },
             closed: { [weak self] id in
                 self?.closed(connectionId: id)
+            },
+            pairingRelay: { [weak self] id, text in
+                self?.relayPairingSignal(from: id, text: text)
             }
         )
 
@@ -515,6 +615,7 @@ private final class BrowserEndpointConnection: @unchecked Sendable {
     private let registerHandler: (UUID, BrowserEndpointDisplayState) -> BrowserEndpointRegistrationResult
     private let updateHandler: (UUID, BrowserEndpointMessageKind, BrowserEndpointDisplayState) -> BrowserEndpointRegistrationFailure?
     private let closedHandler: (UUID) -> Void
+    private let pairingRelay: ((UUID, String) -> Void)?
 
     private var phase: Phase = .handshake
     private var headerBuffer = Data()
@@ -536,7 +637,8 @@ private final class BrowserEndpointConnection: @unchecked Sendable {
         queue: DispatchQueue,
         register: @escaping (UUID, BrowserEndpointDisplayState) -> BrowserEndpointRegistrationResult,
         update: @escaping (UUID, BrowserEndpointMessageKind, BrowserEndpointDisplayState) -> BrowserEndpointRegistrationFailure?,
-        closed: @escaping (UUID) -> Void
+        closed: @escaping (UUID) -> Void,
+        pairingRelay: ((UUID, String) -> Void)? = nil
     ) {
         self.id = id
         self.connection = connection
@@ -546,6 +648,7 @@ private final class BrowserEndpointConnection: @unchecked Sendable {
         self.registerHandler = register
         self.updateHandler = update
         self.closedHandler = closed
+        self.pairingRelay = pairingRelay
     }
 
     func start() {
@@ -629,7 +732,40 @@ private final class BrowserEndpointConnection: @unchecked Sendable {
 
     private func accept(_ handshake: BrowserEndpointHandshake, leftover: Data) {
         guard phase == .handshake else { return }
+        if handshake.isPairing {
+            acceptPairing(handshake, leftover: leftover)
+            return
+        }
         phase = .awaitingRegistration
+        cancelHandshakeTimer()
+        let response = handshake.acceptResponseData()
+        connection.send(content: response, completion: .contentProcessed { [weak self] error in
+            guard let self, !self.isClosed else { return }
+            if error != nil {
+                self.teardown()
+                return
+            }
+            self.startHeartbeat()
+            if !leftover.isEmpty {
+                self.frameBuffer.append(leftover)
+            }
+            do {
+                try self.processFrameBuffer()
+            } catch let frameError as BrowserEndpointFrameError {
+                self.failFrame(frameError)
+                return
+            } catch {
+                self.failFrame(.protocolViolation("Invalid WebSocket frame."))
+                return
+            }
+            if !self.isClosed {
+                self.receiveFrames()
+            }
+        })
+    }
+
+    private func acceptPairing(_ handshake: BrowserEndpointHandshake, leftover: Data) {
+        phase = .registered
         cancelHandshakeTimer()
         let response = handshake.acceptResponseData()
         connection.send(content: response, completion: .contentProcessed { [weak self] error in
@@ -771,6 +907,14 @@ private final class BrowserEndpointConnection: @unchecked Sendable {
     }
 
     private func handleText(_ data: Data) {
+        if phase == .registered, registration == nil {
+            guard let text = String(data: data, encoding: .utf8) else {
+                sendCloseAndCancel(code: 1003, reason: "pairing signal must be text")
+                return
+            }
+            pairingRelay?(id, text)
+            return
+        }
         let message: BrowserEndpointMessage
         do {
             message = try BrowserEndpointMessageCodec.parse(data)

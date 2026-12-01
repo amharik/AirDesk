@@ -1,9 +1,20 @@
 import Foundation
 
-enum RemoteTerminalEvent: Sendable {
+enum RemoteTerminalEvent: Equatable, Sendable {
     case ready
     case data(Data)
     case exit(String?)
+}
+
+enum RemoteTerminalControllerError: LocalizedError {
+    case configurationRequired
+
+    var errorDescription: String? {
+        switch self {
+        case .configurationRequired:
+            return "The SSH remote terminal requires a configuration."
+        }
+    }
 }
 
 @MainActor
@@ -22,7 +33,10 @@ final class RemoteTerminalController {
     private var generation = 0
     private var connectingToken: Int?
 
-    func start(configuration: SSHPTYConfiguration) async throws {
+    func start(configuration: SSHPTYConfiguration?) async throws {
+        guard let configuration else {
+            throw RemoteTerminalControllerError.configurationRequired
+        }
         stop()
 
         generation += 1

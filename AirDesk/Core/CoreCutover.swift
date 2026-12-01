@@ -81,7 +81,7 @@ enum CoreEnvelopeSupport {
 
 enum CorePairingSupport {
     static let isAvailable: Bool = {
-        let w1 = Data(repeating: 0, count: 32)
+        var w1 = Data(repeating: 0, count: 32)
         w1[0] = 2
         return ((try? coreSpake2plusRegistrationRecord(w1: w1)) != nil)
     }()

@@ -157,7 +157,11 @@ final class SessionCoordinator: ObservableObject {
     private let entitlements: EntitlementManager
     private let fabric: (any IrohFabricInputRouting)?
     private let terminalLeases: CapabilityLeaseRegistry
+    private let terminalFabricTransport: IrohTerminalFabricTransport?
     private let remoteTerminal: CapabilityScopedTerminal
+    private var fabricTerminal: CapabilityScopedTerminal?
+    private var fabricTerminalDriver: FabricTerminalDriver?
+    private var fabricTerminalActive = false
     private let inputLease = InputLeaseManager()
     private var osc133Parser = OSC133Parser()
     private var localInputValidationEnabled = false
@@ -196,6 +200,7 @@ final class SessionCoordinator: ObservableObject {
         fabric: (any IrohFabricInputRouting)? = nil,
         runtimeProviders: DesktopRuntimeProviderRegistry? = nil,
         terminalLeases: CapabilityLeaseRegistry = CapabilityLeaseRegistry(),
+        terminalFabricTransport: IrohTerminalFabricTransport? = nil,
         endpointFactory: (@MainActor (DisplayProfile) throws -> (any RuntimeEndpoint)?)? = nil
     ) {
         let surface = DesktopSurface()
@@ -209,7 +214,13 @@ final class SessionCoordinator: ObservableObject {
         self.entitlements = entitlements
         self.fabric = fabric
         self.terminalLeases = terminalLeases
+        self.terminalFabricTransport = terminalFabricTransport
         self.remoteTerminal = CapabilityScopedTerminal(leases: terminalLeases)
+        if let terminalFabricTransport {
+            let driver = FabricTerminalDriver(transport: terminalFabricTransport)
+            self.fabricTerminalDriver = driver
+            self.fabricTerminal = CapabilityScopedTerminal(controller: driver, leases: terminalLeases)
+        }
         self.desktopSurface = surface
         self.dispatcher = InputDispatcher()
         self.inputTransport = SessionInputTransport()
@@ -264,6 +275,9 @@ final class SessionCoordinator: ObservableObject {
             self?.handleTerminalMessage(message)
         }
         remoteTerminal.onEvent = { [weak self] event in
+            self?.handleRemoteTerminalEvent(event)
+        }
+        fabricTerminal?.onEvent = { [weak self] event in
             self?.handleRemoteTerminalEvent(event)
         }
         diagnostics.$lastLatency
@@ -973,7 +987,7 @@ final class SessionCoordinator: ObservableObject {
         guard phase == .ready else { return }
         remoteTerminalRequested = false
         cancelRemoteTerminalReconnect()
-        remoteTerminal.stop()
+        stopRemoteTerminals()
         remoteTerminalStatus = "Idle"
         pushRemoteTerminalConfiguration(force: true)
     }
@@ -1001,7 +1015,7 @@ final class SessionCoordinator: ObservableObject {
             remoteTerminalResumeAfterBackground = true
             remoteTerminalRequested = false
             cancelRemoteTerminalReconnect()
-            remoteTerminal.stop()
+            stopRemoteTerminals()
             remoteTerminalStatus = "Paused while AirDesk is in the background"
             desktopSurface.sendControl(
                 type: "terminalStatus",
@@ -1294,7 +1308,7 @@ final class SessionCoordinator: ObservableObject {
         remoteTerminalRequested = false
         remoteTerminalResumeAfterBackground = false
         cancelRemoteTerminalReconnect()
-        remoteTerminal.stop()
+        stopRemoteTerminals()
         revokeRemoteTerminalLease()
         let endpoint = self.endpoint
         let runtime = self.runtime
@@ -1327,6 +1341,7 @@ final class SessionCoordinator: ObservableObject {
         let profile = settings.remoteTerminalProfile
         let key = [
             profile.enabled ? "1" : "0",
+            profile.transport.rawValue,
             profile.host,
             String(profile.port),
             profile.username,
@@ -1338,6 +1353,7 @@ final class SessionCoordinator: ObservableObject {
         remoteTerminalRevision += 1
 
         var payload = remoteTerminalControlPayload()
+        payload["transport"] = profile.transport.rawValue
         payload["revision"] = remoteTerminalRevision
         payload["restart"] = force
         desktopSurface.sendControl(type: "terminalConfig", payload: payload)
@@ -1351,18 +1367,41 @@ final class SessionCoordinator: ObservableObject {
             startRemoteTerminal()
         case "write":
             guard let encoded = message.data, let data = Data(base64Encoded: encoded) else { return }
-            remoteTerminal.write(data)
+            activeRemoteTerminal.write(data)
         case "resize":
             guard let columns = message.columns, let rows = message.rows else { return }
-            remoteTerminal.resize(columns: columns, rows: rows)
+            activeRemoteTerminal.resize(columns: columns, rows: rows)
         case "stop":
             remoteTerminalRequested = false
             cancelRemoteTerminalReconnect()
-            remoteTerminal.stop()
+            stopRemoteTerminals()
             remoteTerminalStatus = "Idle"
         default:
             break
         }
+    }
+
+    private var activeRemoteTerminal: CapabilityScopedTerminal {
+        fabricTerminalActive ? (fabricTerminal ?? remoteTerminal) : remoteTerminal
+    }
+
+    private var remoteTerminalDestination: String {
+        settings.remoteTerminalProfile.transport == .airdeskd
+            ? "the paired host terminal"
+            : settings.remoteTerminalProfile.destination
+    }
+
+    private static func fabricTerminalSessionId(clientId: String) -> String {
+        let sanitized = clientId.map { character in
+            character.isLetter || character.isNumber || character == "-" || character == "." ? character : "-"
+        }
+        return "term-" + String(sanitized)
+    }
+
+    private func stopRemoteTerminals() {
+        fabricTerminalActive = false
+        remoteTerminal.stop()
+        fabricTerminal?.stop()
     }
 
     private func startRemoteTerminal() {
@@ -1386,6 +1425,11 @@ final class SessionCoordinator: ObservableObject {
             sendRemoteTerminalExit(
                 "Remote terminal requires an explicit capability lease. Open Settings → Remote Terminal to authorize this session."
             )
+            return
+        }
+
+        if profile.transport == .airdeskd {
+            startFabricRemoteTerminal(leaseId: leaseId)
             return
         }
 
@@ -1433,11 +1477,61 @@ final class SessionCoordinator: ObservableObject {
         }
     }
 
+    private func startFabricRemoteTerminal(leaseId: String) {
+        guard let fabricTerminal, let driver = fabricTerminalDriver else {
+            sendRemoteTerminalExit(
+                "The paired host terminal needs the Iroh fabric transport. Enable the Iroh fabric in Settings."
+            )
+            return
+        }
+        guard fabric?.isConnected == true else {
+            sendRemoteTerminalExit(
+                "Connect to the paired host over Iroh before resuming its terminal."
+            )
+            return
+        }
+        fabricTerminalActive = true
+        driver.descriptor = FabricTerminalDescriptor(
+            sessionId: Self.fabricTerminalSessionId(clientId: localDeviceIdentifier),
+            clientId: localDeviceIdentifier,
+            leaseId: leaseId
+        )
+        let context = CapabilityTerminalContext(
+            workspaceId: workspace.id,
+            applicationId: settings.runtimeChoice.rawValue,
+            requesterDeviceId: localDeviceIdentifier,
+            sessionId: sessionId,
+            leaseId: leaseId
+        )
+        remoteTerminalStatus = "Resuming the paired host terminal…"
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await fabricTerminal.start(configuration: nil, context: context)
+                self.remoteTerminalReconnectAttempt = 0
+            } catch is CancellationError {
+                return
+            } catch let error as CapabilityTerminalError {
+                self.fabricTerminalActive = false
+                self.remoteTerminalStatus = "Authorization failed: \(error.localizedDescription)"
+                self.sendRemoteTerminalExit(error.localizedDescription)
+            } catch {
+                self.fabricTerminalActive = false
+                self.remoteTerminalStatus = "Failed: \(error.localizedDescription)"
+                if self.remoteTerminalRequested {
+                    self.scheduleRemoteTerminalReconnect(reason: error.localizedDescription)
+                } else {
+                    self.sendRemoteTerminalExit(error.localizedDescription)
+                }
+            }
+        }
+    }
+
     private func handleRemoteTerminalEvent(_ event: RemoteTerminalEvent) {
         switch event {
         case .ready:
             remoteTerminalReconnectAttempt = 0
-            remoteTerminalStatus = "Connected to \(settings.remoteTerminalProfile.destination)"
+            remoteTerminalStatus = "Connected to \(remoteTerminalDestination)"
             desktopSurface.sendControl(type: "terminalReady")
         case .data(let data):
             if let event = osc133Parser.consume(data).last {
@@ -1471,7 +1565,7 @@ final class SessionCoordinator: ObservableObject {
         remoteTerminalReconnectAttempt += 1
         let attempt = remoteTerminalReconnectAttempt
         let delay = min(8, 1 << (attempt - 1))
-        remoteTerminalStatus = "Reconnecting to \(settings.remoteTerminalProfile.destination) (\(attempt)/\(remoteTerminalMaximumReconnectAttempts))…"
+        remoteTerminalStatus = "Reconnecting to \(remoteTerminalDestination) (\(attempt)/\(remoteTerminalMaximumReconnectAttempts))…"
         desktopSurface.sendControl(
             type: "terminalStatus",
             payload: ["message": remoteTerminalStatus]
