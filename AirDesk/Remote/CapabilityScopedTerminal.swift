@@ -222,7 +222,7 @@ protocol RemoteTerminalDriving: AnyObject {
     var isRunning: Bool { get }
     var onEvent: ((RemoteTerminalEvent) -> Void)? { get set }
 
-    func start(configuration: SSHPTYConfiguration) async throws
+    func start(configuration: SSHPTYConfiguration?) async throws
     func write(_ data: Data)
     func resize(columns: Int, rows: Int)
     func stop()
@@ -265,7 +265,7 @@ final class CapabilityScopedTerminal {
     }
 
     func start(
-        configuration: SSHPTYConfiguration,
+        configuration: SSHPTYConfiguration?,
         context: CapabilityTerminalContext
     ) async throws {
         stop()

@@ -15,6 +15,7 @@ final class AppEnvironment: ObservableObject {
     let haptics: Haptics
     let fabric: IrohFabricPeer
     let browserEndpoint: BrowserEndpointService
+    let terminalFabricTransport = IrohTerminalFabricTransport()
     let capabilityCatalog: CapabilityCatalog
     let deviceIdentityStore: DeviceIdentityStore
     let identity: DeviceIdentity?
@@ -28,7 +29,8 @@ final class AppEnvironment: ObservableObject {
             display: display,
             cast: cast,
             entitlements: entitlements,
-            fabric: fabric
+            fabric: fabric,
+            terminalFabricTransport: terminalFabricTransport
         )
     }()
 
@@ -39,6 +41,7 @@ final class AppEnvironment: ObservableObject {
     @Published private(set) var workspaceRestoreError: String?
     @Published private(set) var workspaceHostState: WorkspaceHostState = .active
     @Published private(set) var workspaceLifecycle: WorkspaceLifecycleStore?
+    @Published private(set) var browserPairingBridge: AdPairRelayBridge?
 
     var workspaceStatusPresentation: WorkspaceStatusPresentation? {
         if let workspaceRestoreError {
@@ -53,6 +56,7 @@ final class AppEnvironment: ObservableObject {
 
     private var workspaceBootstrapper: WorkspaceBootstrapper?
     private(set) var workspaceSyncRuntime: WorkspaceSyncRuntime?
+    private(set) var terminalHost: FabricTerminalHost?
     private var workspaceBootstrapKey: SymmetricKey?
     private var pendingKeyGrants: [String: Data] = [:]
     private var bootstrapped = false
@@ -115,6 +119,28 @@ final class AppEnvironment: ObservableObject {
             )
         }
 
+        applyBrowserVideoProvider(enabled: settings.browserVideoEnabled)
+        settings.$browserVideoEnabled
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] enabled in
+                Task { @MainActor in
+                    self?.applyBrowserVideoProvider(enabled: enabled)
+                }
+            }
+            .store(in: &cancellables)
+
+        applyTerminalHost(enabled: settings.terminalHostEnabled)
+        settings.$terminalHostEnabled
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] enabled in
+                Task { @MainActor in
+                    self?.applyTerminalHost(enabled: enabled)
+                }
+            }
+            .store(in: &cancellables)
+
         display.setPresentationMode(settings.displayMode)
         display.onExternalDisplayConnected = { [weak self] container in
             self?.session.externalDisplayDidConnect(container)
@@ -164,6 +190,18 @@ final class AppEnvironment: ObservableObject {
         }
         fabric.onMovementFrame = { [weak self] frame in
             self?.session.fabricDidReceive(frame)
+        }
+        fabric.onTerminalFrame = { [weak self] payload in
+            guard let self else { return }
+            self.terminalFabricTransport.ingest(payload)
+            if let frame = try? TerminalFabricCodec.decode(payload) {
+                self.terminalHost?.handle(frame)
+            }
+        }
+        terminalFabricTransport.outbound = { [weak self] payload in
+            guard let self else { throw AirdeskdTransportError.notConnected }
+            let sent = await MainActor.run { self.fabric.sendTerminal(payload) }
+            guard sent else { throw AirdeskdTransportError.notConnected }
         }
         fabric.onPeerConnected = { [weak self] remoteEndpointID in
             self?.session.fabricPeerDidConnect(remoteEndpointID)
@@ -318,6 +356,7 @@ final class AppEnvironment: ObservableObject {
     func applyBrowserEndpointSettings() {
         guard settings.browserEndpointEnabled else {
             browserEndpoint.stop()
+            browserPairingBridge = nil
             return
         }
 
@@ -331,6 +370,83 @@ final class AppEnvironment: ObservableObject {
             )
         } catch {
             browserEndpoint.markFailed(error)
+        }
+    }
+
+    func activateBrowserPairingRelay(mode: AdPairCode.Mode) throws {
+        guard let identity else {
+            throw AdPairLiveError.peerUnavailable("This device identity is unavailable.")
+        }
+        let endpointID = fabric.endpointID
+        guard !endpointID.isEmpty else {
+            throw AdPairLiveError.peerUnavailable("The fabric endpoint is not ready.")
+        }
+        let bridge = AdPairRelayBridge(
+            identity: identity,
+            registry: deviceRegistry,
+            channelBinding: try AdPairChannelBinding(kind: .irohEndpoint, value: endpointID)
+        )
+        guard browserEndpoint.attachPairingBridge(bridge) else {
+            throw AdPairLiveError.peerUnavailable("The browser endpoint host is not running.")
+        }
+        do {
+            try bridge.startHost(mode: mode)
+        } catch {
+            browserEndpoint.detachPairingBridge()
+            throw error
+        }
+        browserPairingBridge = bridge
+    }
+
+    func cancelBrowserPairingRelay() {
+        browserPairingBridge?.cancel()
+        browserEndpoint.detachPairingBridge()
+        browserPairingBridge = nil
+    }
+
+    func applyTerminalHost(enabled: Bool) {
+        guard enabled else {
+            terminalHost?.close()
+            terminalHost = nil
+            return
+        }
+        guard terminalHost == nil else { return }
+        let host = FabricTerminalHost(spawner: LocalPtySpawner())
+        host.outbound = { [weak self] frame in
+            guard let self,
+                  let payload = try? TerminalFabricCodec.encode(frame) else { return }
+            DispatchQueue.main.async {
+                _ = self.fabric.sendTerminal(payload)
+            }
+        }
+        terminalHost = host
+    }
+
+    func applyBrowserVideoProvider(enabled: Bool) {
+        guard enabled else {
+            browserEndpoint.surfaceVideoProvider = nil
+            return
+        }
+        let videoEncoder = VideoToolboxSurfaceEncoder()
+        var videoFrameCount: Int64 = 0
+        var videoEpoch = ContinuousClock.now
+        browserEndpoint.surfaceVideoProvider = { [weak self] in
+            guard let self,
+                  let image = await self.session.desktopSurface.captureBrowserImage(),
+                  let cgImage = image.cgImage,
+                  let pixelBuffer = SurfaceVideoPixelBuffer.make(from: cgImage) else {
+                return []
+            }
+            videoFrameCount += 1
+            let elapsed = videoEpoch.duration(to: ContinuousClock.now)
+            let timestampMicros = elapsed.components.seconds * 1_000_000
+                + elapsed.components.attoseconds / 1_000_000_000
+            videoEncoder.encode(
+                pixelBuffer: pixelBuffer,
+                timestampMicros: timestampMicros,
+                keyFrame: videoFrameCount % 90 == 1
+            )
+            return videoEncoder.drain()
         }
     }
 

@@ -8,6 +8,7 @@ import {
   validateSessionToken
 } from './loopback';
 import type { BrowserEndpointErrorCode } from './loopback';
+import { isEncodedVideoFrameMessage } from './video';
 
 export interface ControlConnectRequest {
   url: string;
@@ -346,6 +347,20 @@ export class BrowserEndpointClient {
         )
       );
       return;
+    }
+
+    if (message.type === 'display.video') {
+      if (
+        message.workspaceId !== this.state.workspaceId ||
+        message.displaySessionId !== this.state.displaySessionId
+      ) {
+        this.fail(new BrowserEndpointError('workspace-mismatch', 'workspace mismatch'));
+        return;
+      }
+      if (!isEncodedVideoFrameMessage(message)) {
+        this.fail(new BrowserEndpointError('protocol-error', 'invalid video frame'));
+        return;
+      }
     }
 
     if (!message.type.startsWith('display.')) {

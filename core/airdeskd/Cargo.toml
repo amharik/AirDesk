@@ -10,3 +10,5 @@ publish = false
 airdesk-protocol = { path = "../airdesk-protocol" }
 flatbuffers = "=25.12.19"
 libc = "=0.2.191"
+iroh = "=1.4.1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "time"] }

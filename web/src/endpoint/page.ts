@@ -7,8 +7,46 @@ import {
   validateSessionToken
 } from './loopback';
 import { WebSocketControlTransport } from './websocket';
+import type { PairingSignalTransport } from '../identity/pairing-signaling';
+import {
+  AdPairLiveSession,
+  createBrowserIdentity,
+  createIndexedDbIdentityStorage,
+  DeviceRegistry,
+  loadOrCreateBrowserIdentity,
+  MemoryKeyStore,
+  PersistentKeyStore
+} from '../identity';
+import {
+  PairingJoinFlow,
+  type PairingJoinPhase,
+  type PairingJoinSession
+} from './pairing-join';
+import {
+  SurfaceVideoDecoder,
+  isEncodedVideoFrameMessage
+} from './video';
+import {
+  PairingRelayChannel,
+  derivePairingURL,
+  pairingRelaySignalTransport,
+  type PairingRelaySocket
+} from './pairing';
 
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/;
+
+const createDefaultPairingJoinSession = async (): Promise<PairingJoinSession> => {
+  let identity;
+  try {
+    identity = await loadOrCreateBrowserIdentity({
+      store: new PersistentKeyStore(createIndexedDbIdentityStorage()),
+      allowCreate: true
+    });
+  } catch {
+    identity = await createBrowserIdentity({ store: new MemoryKeyStore() });
+  }
+  return new AdPairLiveSession('responder', identity, { registry: new DeviceRegistry() });
+};
 const MAX_AUTO_RECONNECTS = 8;
 const MAX_PACING_SAMPLES = 16;
 const DEFAULT_SURFACE_STALL_MS = 5_000;
@@ -24,6 +62,8 @@ export interface PresentationConfig {
   workspaceId: string;
   displaySessionId: string;
   pageOrigin: string;
+  video: boolean;
+  pairing: boolean;
 }
 
 function identifier(value: string | null, name: string): string {
@@ -42,6 +82,14 @@ export function readPresentationConfig(
   const token = params.get('token') ?? '';
   validateSessionToken(token);
   const page = parseLoopbackOrigin(location.origin);
+  const videoParam = params.get('video');
+  if (videoParam !== null && videoParam !== '' && videoParam !== '1') {
+    throw new BrowserEndpointError('invalid-state', 'invalid video flag');
+  }
+  const pairingParam = params.get('pairing');
+  if (pairingParam !== null && pairingParam !== '' && pairingParam !== '1') {
+    throw new BrowserEndpointError('invalid-state', 'invalid pairing flag');
+  }
   return {
     endpoint: endpoint.url,
     endpointPath: endpointURL.pathname || '/endpoint',
@@ -49,7 +97,9 @@ export function readPresentationConfig(
     token,
     workspaceId: identifier(params.get('workspace'), 'workspace id'),
     displaySessionId: identifier(params.get('display'), 'display session id'),
-    pageOrigin: page.origin
+    pageOrigin: page.origin,
+    video: videoParam === '1',
+    pairing: pairingParam === '1'
   };
 }
 
@@ -84,6 +134,12 @@ export interface EndpointPageOptions {
   surfacePollMs?: number;
   reconnectBaseDelayMs?: number;
   reconnectMaxDelayMs?: number;
+  video?: boolean;
+  pairingRelay?: boolean;
+  pairingRelaySocketFactory?: (url: string) => PairingRelaySocket;
+  pairingJoinSessionFactory?: (
+    transport: PairingSignalTransport
+  ) => Promise<PairingJoinSession> | PairingJoinSession;
 }
 
 export interface SurfaceLiveness {
@@ -103,6 +159,10 @@ export interface EndpointPageController {
   readonly config: PresentationConfig;
   surfaceLiveness(): SurfaceLiveness;
   surfacePacing(): SurfacePacing;
+  videoFallback(): string | null;
+  pairingRelay(): PairingRelayChannel | null;
+  pairingSignalTransport(): PairingSignalTransport | null;
+  pairingJoin(): PairingJoinFlow | null;
   dispose(): void;
 }
 
@@ -135,6 +195,7 @@ export function startEndpointPage(
   const endpoint = requireElement<HTMLElement>(document, 'endpoint-url');
   const indicator = requireElement<HTMLElement>(document, 'endpoint-indicator');
   const surface = requireElement<HTMLImageElement>(document, 'endpoint-surface');
+  const videoCanvas = requireElement<HTMLCanvasElement>(document, 'endpoint-video');
   const surfaceState = requireElement<HTMLElement>(document, 'endpoint-surface-state');
 
   const now = options.now ?? (() => performance.now());
@@ -155,6 +216,134 @@ export function startEndpointPage(
   let surfaceSkipped = 0;
   let frameIntervalsMs: number[] = [];
   let surfacePollTimer: number | null = null;
+  let videoActive = false;
+  let videoFallbackReason: string | null = null;
+  let videoDecoder: SurfaceVideoDecoder | null = null;
+  let pairingRelayChannel: PairingRelayChannel | null = null;
+  let pairingJoinFlow: PairingJoinFlow | null = null;
+
+  interface VideoFrameLike {
+    displayWidth: number;
+    displayHeight: number;
+    close(): void;
+  }
+
+  const drawVideoFrame = (raw: unknown): void => {
+    const frame = raw as VideoFrameLike | null;
+    if (
+      !frame ||
+      typeof frame.displayWidth !== 'number' ||
+      typeof frame.displayHeight !== 'number' ||
+      typeof frame.close !== 'function'
+    ) {
+      return;
+    }
+    const context = videoCanvas.getContext('2d');
+    if (context) {
+      videoCanvas.width = frame.displayWidth;
+      videoCanvas.height = frame.displayHeight;
+      context.drawImage(frame as unknown as CanvasImageSource, 0, 0);
+    }
+    frame.close();
+    if (!videoActive) {
+      videoActive = true;
+      surface.hidden = true;
+      videoCanvas.hidden = false;
+      update();
+    }
+  };
+
+  if (options.video ?? config.video) {
+    videoDecoder = new SurfaceVideoDecoder({
+      onFrame: drawVideoFrame,
+      onFallback: (reason) => {
+        videoFallbackReason = reason;
+        videoActive = false;
+        videoCanvas.hidden = true;
+        surface.hidden = false;
+        update();
+        updateSurfaceState();
+      }
+    });
+  }
+
+  if (options.pairingRelay ?? config.pairing) {
+    pairingRelayChannel = new PairingRelayChannel(derivePairingURL(config.endpoint, config.token), {
+      socketFactory: options.pairingRelaySocketFactory
+    });
+    setupPairingPanel();
+  }
+
+  function setupPairingPanel(): void {
+    const panel = requireElement<HTMLElement>(document, 'endpoint-pairing');
+    const codeInput = requireElement<HTMLTextAreaElement>(document, 'pairing-code');
+    const pinInput = requireElement<HTMLInputElement>(document, 'pairing-pin');
+    const joinButton = requireElement<HTMLButtonElement>(document, 'pairing-join');
+    const joinError = requireElement<HTMLElement>(document, 'pairing-error');
+    const sasBox = requireElement<HTMLElement>(document, 'pairing-sas');
+    const sasValue = requireElement<HTMLElement>(document, 'pairing-sas-value');
+    const sasInput = requireElement<HTMLInputElement>(document, 'pairing-sas-input');
+    const confirmButton = requireElement<HTMLButtonElement>(document, 'pairing-confirm');
+    const note = requireElement<HTMLElement>(document, 'pairing-note');
+    panel.hidden = false;
+
+    const updatePhase = (phase: PairingJoinPhase, detail?: { sas?: string; error?: string }): void => {
+      joinError.textContent = phase === 'failed' ? (detail?.error ?? 'Pairing failed.') : '';
+      sasBox.hidden = phase !== 'awaiting-sas' && phase !== 'completed';
+      if (phase === 'awaiting-sas' && detail?.sas) {
+        sasValue.textContent = detail.sas;
+      }
+      if (phase === 'completed') {
+        note.hidden = false;
+        note.textContent = 'The host registered this tab as a trusted peer for this session.';
+      }
+      joinButton.disabled = phase === 'joining' || phase === 'awaiting-sas' || phase === 'completed';
+      confirmButton.disabled = phase !== 'awaiting-sas';
+    };
+
+    const ensureFlow = async (): Promise<PairingJoinFlow> => {
+      if (pairingJoinFlow) return pairingJoinFlow;
+      const relay = pairingRelayChannel;
+      if (!relay) throw new Error('pairing relay is not enabled');
+      const factory = options.pairingJoinSessionFactory ?? createDefaultPairingJoinSession;
+      const session = await factory(pairingRelaySignalTransport(relay));
+      pairingJoinFlow = new PairingJoinFlow({
+        session,
+        transport: pairingRelaySignalTransport(relay),
+        onPhase: updatePhase
+      });
+      return pairingJoinFlow;
+    };
+
+    joinButton.addEventListener('click', () => {
+      void (async () => {
+        const code = codeInput.value.trim();
+        if (!code) {
+          updatePhase('failed', { error: 'Enter the host pairing code first.' });
+          return;
+        }
+        const pin = pinInput.value.trim();
+        try {
+          const flow = await ensureFlow();
+          updatePhase('joining');
+          await flow.join(code, pin === '' ? undefined : pin);
+        } catch (joinError2) {
+          updatePhase('failed', {
+            error: joinError2 instanceof Error ? joinError2.message : String(joinError2)
+          });
+        }
+      })();
+    });
+
+    confirmButton.addEventListener('click', () => {
+      if (!pairingJoinFlow) return;
+      try {
+        pairingJoinFlow.confirm(sasInput.value);
+      } catch {
+        updatePhase('failed', { error: 'The verification code does not match.' });
+      }
+    });
+  }
 
   const formatAge = (ageMs: number): string =>
     `${(ageMs / 1_000).toFixed(ageMs < 10_000 ? 1 : 0)}s`;
@@ -167,10 +356,12 @@ export function startEndpointPage(
       surfaceState.textContent = '';
       return;
     }
+    const fallbackNote =
+      videoFallbackReason !== null ? ` Video fallback: ${videoFallbackReason}.` : '';
     if (surfaceFrames === 0 || lastFrameAtMs === null) {
       surfaceState.hidden = false;
       surfaceState.removeAttribute('data-stale');
-      surfaceState.textContent = 'Waiting for the first surface frame.';
+      surfaceState.textContent = `Waiting for the first surface frame.${fallbackNote}`;
       return;
     }
     const ageMs = Math.max(0, now() - lastFrameAtMs);
@@ -178,13 +369,13 @@ export function startEndpointPage(
     surfaceState.hidden = false;
     if (stalled) {
       surfaceState.setAttribute('data-stale', 'true');
-      surfaceState.textContent = `Stalled — last surface frame ${formatAge(ageMs)} ago.`;
+      surfaceState.textContent = `Stalled — last surface frame ${formatAge(ageMs)} ago.${fallbackNote}`;
     } else {
       surfaceState.removeAttribute('data-stale');
       const skippedNote = surfaceSkipped > 0 ? ` ${surfaceSkipped} skipped.` : '';
       surfaceState.textContent = `Live — ${surfaceFrames} ${
         surfaceFrames === 1 ? 'frame' : 'frames'
-      }, last ${formatAge(ageMs)} ago.${skippedNote}`;
+      }, last ${formatAge(ageMs)} ago.${skippedNote}${fallbackNote}`;
     }
   };
 
@@ -194,6 +385,10 @@ export function startEndpointPage(
     lastFrameAtMs = null;
     surfaceSkipped = 0;
     frameIntervalsMs = [];
+    videoActive = false;
+    videoCanvas.hidden = true;
+    const context = videoCanvas.getContext('2d');
+    if (context) context.clearRect(0, 0, videoCanvas.width, videoCanvas.height);
     surface.hidden = true;
     surface.removeAttribute('src');
     updateSurfaceState();
@@ -307,6 +502,30 @@ export function startEndpointPage(
     dispose();
   };
 
+  const recordFrame = (revision: number): void => {
+    const frameAtMs = now();
+    if (lastFrameAtMs !== null) {
+      frameIntervalsMs.push(Math.max(0, frameAtMs - lastFrameAtMs));
+      if (frameIntervalsMs.length > MAX_PACING_SAMPLES) frameIntervalsMs.shift();
+    }
+    if (surfaceRevision >= 0) {
+      surfaceSkipped += Math.max(0, revision - surfaceRevision - 1);
+    }
+    surfaceRevision = revision;
+    surfaceFrames += 1;
+    lastFrameAtMs = frameAtMs;
+  };
+
+  const handleVideoMessage = (message: unknown): void => {
+    if (!videoDecoder || !isEncodedVideoFrameMessage(message)) return;
+    if (message.revision <= surfaceRevision) return;
+    recordFrame(message.revision);
+    if (videoFallbackReason === null) {
+      videoDecoder.handle(message);
+    }
+    updateSurfaceState();
+  };
+
   const subscriptions = [
     client.onStatus((next) => {
       if (next === 'connected') reconnectAttempts = 0;
@@ -316,6 +535,10 @@ export function startEndpointPage(
     }),
     client.onError(() => update()),
     client.onDisplayMessage((message) => {
+      if (message.type === 'display.video') {
+        handleVideoMessage(message);
+        return;
+      }
       if (message.type !== 'display.surface') return;
       if (
         typeof message.revision !== 'number' ||
@@ -325,19 +548,9 @@ export function startEndpointPage(
       ) {
         return;
       }
-      const frameAtMs = now();
-      if (lastFrameAtMs !== null) {
-        frameIntervalsMs.push(Math.max(0, frameAtMs - lastFrameAtMs));
-        if (frameIntervalsMs.length > MAX_PACING_SAMPLES) frameIntervalsMs.shift();
-      }
-      if (surfaceRevision >= 0) {
-        surfaceSkipped += Math.max(0, message.revision - surfaceRevision - 1);
-      }
-      surfaceRevision = message.revision;
-      surfaceFrames += 1;
-      lastFrameAtMs = frameAtMs;
+      recordFrame(message.revision);
       surface.src = `data:${message.mimeType};base64,${message.data}`;
-      surface.hidden = false;
+      surface.hidden = videoActive;
       update();
       updateSurfaceState();
     })
@@ -366,6 +579,9 @@ export function startEndpointPage(
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    pairingJoinFlow?.dispose();
+    pairingRelayChannel?.close();
+    videoDecoder?.dispose();
     if (reconnectTimer !== null) {
       window.clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -391,6 +607,18 @@ export function startEndpointPage(
   return {
     client,
     config,
+    videoFallback(): string | null {
+      return videoFallbackReason;
+    },
+    pairingRelay(): PairingRelayChannel | null {
+      return pairingRelayChannel;
+    },
+    pairingSignalTransport(): PairingSignalTransport | null {
+      return pairingRelayChannel === null ? null : pairingRelaySignalTransport(pairingRelayChannel);
+    },
+    pairingJoin(): PairingJoinFlow | null {
+      return pairingJoinFlow;
+    },
     surfacePacing(): SurfacePacing {
       if (frameIntervalsMs.length === 0) {
         return { skippedFrames: surfaceSkipped, medianIntervalMs: null, lastIntervalMs: null };

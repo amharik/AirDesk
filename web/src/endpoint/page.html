@@ -197,6 +197,55 @@
     }
     button:hover:not(:disabled) { background: rgba(127, 216, 200, 0.18); }
     button:disabled { cursor: default; opacity: 0.38; }
+    #endpoint-pairing {
+      margin: 0 0 28px;
+      padding: 22px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.025);
+    }
+    #endpoint-pairing[hidden] { display: none; }
+    #endpoint-pairing h2 {
+      margin: 0 0 14px;
+      font-size: 17px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+    .pairing-row {
+      display: grid;
+      gap: 6px;
+      margin: 0 0 12px;
+    }
+    .pairing-row label {
+      color: var(--faint);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .pairing-row textarea,
+    .pairing-row input {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px 12px;
+      background: rgba(0, 0, 0, 0.25);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+    }
+    .pairing-row textarea {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      resize: vertical;
+    }
+    #pairing-sas-value {
+      font-family: var(--mono);
+      font-size: 22px;
+      letter-spacing: 0.24em;
+      color: var(--accent);
+    }
+    #endpoint-pairing .error { margin: 10px 0 0; }
+    #endpoint-pairing .note { max-width: none; }
     @media (max-width: 560px) {
       body { padding: 16px; }
       main { padding: 24px; border-radius: 20px; }
@@ -225,6 +274,7 @@
     <p class="error" id="endpoint-error" role="alert"></p>
 
     <img class="surface" id="endpoint-surface" alt="AirDesk workspace surface" hidden>
+    <canvas class="surface" id="endpoint-video" hidden></canvas>
     <p class="surface-state" id="endpoint-surface-state" aria-live="polite" hidden></p>
 
     <dl>
@@ -235,6 +285,29 @@
       <dt>Loopback</dt>
       <dd id="endpoint-url">—</dd>
     </dl>
+
+    <section id="endpoint-pairing" hidden aria-labelledby="pairing-title">
+      <h2 id="pairing-title">Pair with this host</h2>
+      <div class="pairing-row">
+        <label for="pairing-code">Host pairing code</label>
+        <textarea id="pairing-code" rows="3" spellcheck="false" autocomplete="off"></textarea>
+      </div>
+      <div class="pairing-row">
+        <label for="pairing-pin">PIN (if the host shows one)</label>
+        <input id="pairing-pin" autocomplete="off">
+      </div>
+      <button type="button" id="pairing-join">Join pairing</button>
+      <p class="error" id="pairing-error" role="alert"></p>
+      <div id="pairing-sas" hidden>
+        <p>Verification code: <strong id="pairing-sas-value"></strong></p>
+        <div class="pairing-row">
+          <label for="pairing-sas-input">Type the same code to confirm</label>
+          <input id="pairing-sas-input" inputmode="numeric" autocomplete="off">
+        </div>
+        <button type="button" id="pairing-confirm">Confirm pairing</button>
+      </div>
+      <p class="note" id="pairing-note" hidden></p>
+    </section>
 
     <footer>
       <span class="note">

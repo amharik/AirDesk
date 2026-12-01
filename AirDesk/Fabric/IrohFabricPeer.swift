@@ -40,6 +40,7 @@ final class IrohFabricPeer: ObservableObject {
     var onMovementFrame: ((PackedMovementFrame) -> Void)?
     var onSyncEnvelope: ((Data) -> Void)?
     var onPairingMessage: ((Data) -> Void)?
+    var onTerminalFrame: ((Data) -> Void)?
     var onPeerConnected: ((String) -> Void)?
     var onPeerDisconnected: ((String) -> Void)?
 
@@ -216,6 +217,10 @@ final class IrohFabricPeer: ObservableObject {
     }
 
     @discardableResult
+    func sendTerminal(_ payload: Data) -> Bool {
+        sendReliable(payload, channel: .terminal)
+    }
+
     func sendPairing(_ payload: Data) -> Bool {
         sendReliable(payload, channel: .pairing, to: pairingRemoteID ?? activeRemoteID)
     }
@@ -300,6 +305,10 @@ final class IrohFabricPeer: ObservableObject {
             if channel == .pairing {
                 pairingRemoteID = remoteID
                 onPairingMessage?(payload)
+                return
+            }
+            if channel == .terminal {
+                onTerminalFrame?(payload)
                 return
             }
             do {

@@ -36,7 +36,7 @@ final class WTermDesktopTests: XCTestCase {
             previewDesktop.tap()
         }
 
-        XCTAssertTrue(app.staticTexts["Desktop Preview"].waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.buttons["Close preview"].waitForExistence(timeout: 30), app.debugDescription)
         return app
     }
 

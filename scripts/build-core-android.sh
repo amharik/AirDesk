@@ -34,6 +34,7 @@ fi
     cd "$CORE"
     cargo ndk \
         --target arm64-v8a \
+        --target armeabi-v7a \
         --target x86_64 \
         --output-dir "$GENERATED/jniLibs" \
         build -p airdesk-ffi --lib --release

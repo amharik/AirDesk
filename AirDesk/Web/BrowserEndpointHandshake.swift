@@ -210,12 +210,14 @@ struct BrowserEndpointHandshakePolicy: Equatable, Sendable {
     let token: String
     let tokenExpiresAt: Date
     let allowedOrigin: BrowserEndpointOrigin
+    var pairingPath: String? = nil
 }
 
 struct BrowserEndpointHandshake: Equatable, Sendable {
     let token: String
     let origin: BrowserEndpointOrigin
     let key: String
+    let isPairing: Bool
 
     static func validate(
         _ request: BrowserEndpointHTTPRequest,
@@ -234,7 +236,8 @@ struct BrowserEndpointHandshake: Equatable, Sendable {
         }
 
         let target = try parseTarget(request.target)
-        guard target.path == policy.path else {
+        let isPairing = target.path == policy.pairingPath
+        guard target.path == policy.path || isPairing else {
             throw BrowserEndpointHandshakeError.invalidPath
         }
 
@@ -310,7 +313,7 @@ struct BrowserEndpointHandshake: Equatable, Sendable {
             throw BrowserEndpointHandshakeError.originMismatch
         }
 
-        return BrowserEndpointHandshake(token: token, origin: origin, key: key)
+        return BrowserEndpointHandshake(token: token, origin: origin, key: key, isPairing: isPairing)
     }
 
     func acceptResponseData() -> Data {

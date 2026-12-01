@@ -8,6 +8,7 @@ enum IrohFabricChannel: UInt8, CaseIterable, Sendable {
     case display = 4
     case sync = 5
     case pairing = 6
+    case terminal = 7
     case inputEdges = 0x81
 
     var isReliable: Bool { self != .movement }

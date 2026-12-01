@@ -17,10 +17,13 @@ final class AppSettings: ObservableObject {
         static let remoteTerminalUsername = "airdesk.remoteTerminal.username"
         static let remoteTerminalHostKey = "airdesk.remoteTerminal.hostKey"
         static let remoteTerminalStartupCommand = "airdesk.remoteTerminal.startupCommand"
+        static let remoteTerminalTransport = "airdesk.remoteTerminal.transport"
+        static let terminalHostEnabled = "airdesk.terminal.host.enabled"
         static let fabricEnabled = "airdesk.fabric.enabled"
         static let fabricInputForwarding = "airdesk.fabric.inputForwarding"
         static let fabricRelayURLs = "airdesk.fabric.relayURLs"
         static let browserEndpointEnabled = "airdesk.browserEndpoint.enabled"
+        static let browserVideoEnabled = "airdesk.browserEndpoint.video"
         static let coreMovement = "airdesk.core.movement"
         static let coreEnvelope = "airdesk.core.envelope"
         static let corePairing = "airdesk.core.pairing"
@@ -66,6 +69,14 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(remoteTerminalEnabled, forKey: Key.remoteTerminalEnabled) }
     }
 
+    @Published var remoteTerminalTransport: RemoteTerminalTransport {
+        didSet { defaults.set(remoteTerminalTransport.rawValue, forKey: Key.remoteTerminalTransport) }
+    }
+
+    @Published var terminalHostEnabled: Bool {
+        didSet { defaults.set(terminalHostEnabled, forKey: Key.terminalHostEnabled) }
+    }
+
     @Published var remoteTerminalHost: String {
         didSet { defaults.set(remoteTerminalHost, forKey: Key.remoteTerminalHost) }
     }
@@ -105,6 +116,10 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(browserEndpointEnabled, forKey: Key.browserEndpointEnabled) }
     }
 
+    @Published var browserVideoEnabled: Bool {
+        didSet { defaults.set(browserVideoEnabled, forKey: Key.browserVideoEnabled) }
+    }
+
     @Published private(set) var coreMovementPath: CoreFeaturePath
     @Published private(set) var coreEnvelopePath: CoreFeaturePath
     @Published private(set) var corePairingPath: CoreFeaturePath
@@ -121,6 +136,10 @@ final class AppSettings: ObservableObject {
         showInteractionHints = defaults.object(forKey: Key.showHints) as? Bool ?? true
         desktopAppearance = defaults.string(forKey: Key.desktopAppearance) ?? "dark"
         remoteTerminalEnabled = defaults.object(forKey: Key.remoteTerminalEnabled) as? Bool ?? false
+        remoteTerminalTransport = RemoteTerminalTransport(
+            rawValue: defaults.string(forKey: Key.remoteTerminalTransport) ?? ""
+        ) ?? .ssh
+        terminalHostEnabled = defaults.object(forKey: Key.terminalHostEnabled) as? Bool ?? false
         remoteTerminalHost = defaults.string(forKey: Key.remoteTerminalHost) ?? ""
         remoteTerminalPort = defaults.object(forKey: Key.remoteTerminalPort) as? Int ?? 22
         remoteTerminalUsername = defaults.string(forKey: Key.remoteTerminalUsername) ?? ""
@@ -137,6 +156,7 @@ final class AppSettings: ObservableObject {
         fabricInputForwardingEnabled = defaults.object(forKey: Key.fabricInputForwarding) as? Bool ?? false
         fabricRelayURLs = defaults.string(forKey: Key.fabricRelayURLs) ?? ""
         browserEndpointEnabled = defaults.object(forKey: Key.browserEndpointEnabled) as? Bool ?? false
+        browserVideoEnabled = defaults.object(forKey: Key.browserVideoEnabled) as? Bool ?? false
         coreMovementPath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.coreMovement) ?? "") ?? .native
         coreEnvelopePath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.coreEnvelope) ?? "") ?? .core
         corePairingPath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.corePairing) ?? "") ?? .core
@@ -199,7 +219,8 @@ final class AppSettings: ObservableObject {
             username: remoteTerminalUsername,
             hostKey: remoteTerminalHostKey,
             startupCommand: remoteTerminalStartupCommand,
-            password: remoteTerminalPassword
+            password: remoteTerminalPassword,
+            transport: remoteTerminalTransport
         )
     }
 
@@ -242,6 +263,8 @@ final class AppSettings: ObservableObject {
         displayMode = .extended
         runtimeChoice = .wanixDesktop
         remoteTerminalEnabled = false
+        remoteTerminalTransport = .ssh
+        terminalHostEnabled = false
         remoteTerminalHost = ""
         remoteTerminalPort = 22
         remoteTerminalUsername = ""
@@ -253,6 +276,7 @@ final class AppSettings: ObservableObject {
         fabricInputForwardingEnabled = false
         fabricRelayURLs = ""
         browserEndpointEnabled = false
+        browserVideoEnabled = false
         coreMovementPath = .native
         coreEnvelopePath = .native
         corePairingPath = .native
