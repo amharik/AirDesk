@@ -106,7 +106,7 @@ final class PersistentTerminalControllerTests: XCTestCase {
         await drain()
         controller = nil
         transport = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func dataFrame(_ sequence: UInt64, _ payload: String) -> TerminalFabricFrame {

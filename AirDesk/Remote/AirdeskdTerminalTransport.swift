@@ -183,7 +183,7 @@ final class AirdeskdTerminalTransport: TerminalByteTransport, @unchecked Sendabl
 
     func sendBytes(_ data: Data) async throws {
         let connection = try requireConnection()
-        try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             connection.send(content: data, completion: .contentProcessed { error in
                 if let error {
                     continuation.resume(throwing: error)

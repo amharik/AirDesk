@@ -1,6 +1,6 @@
 import Foundation
 
-enum RemoteTerminalEvent: Sendable {
+enum RemoteTerminalEvent: Equatable, Sendable {
     case ready
     case data(Data)
     case exit(String?)

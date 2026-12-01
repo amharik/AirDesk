@@ -101,7 +101,7 @@ final class VideoToolboxSurfaceEncoder: SurfaceVideoEncoderEngine, @unchecked Se
             imageBufferAttributes: nil,
             compressedDataAllocator: nil,
             outputCallback: { outputCallbackOpaque, _, status, _, sampleBuffer in
-                guard status == noErr, let sampleBuffer else { return }
+                guard status == noErr, let sampleBuffer, let outputCallbackOpaque else { return }
                 let encoder = Unmanaged<VideoToolboxSurfaceEncoder>
                     .fromOpaque(outputCallbackOpaque)
                     .takeUnretainedValue()

@@ -3,6 +3,7 @@ import XCTest
 
 final class LocalPtySmokeTests: XCTestCase {
     func testLocalPtyEchoesWriteAndReportsExit() async throws {
+        #if os(macOS)
         let pty: LocalPty
         do {
             pty = try LocalPty(shell: "/bin/cat")
@@ -33,5 +34,8 @@ final class LocalPtySmokeTests: XCTestCase {
         let exit = expectation(description: "exit reported")
         pty.onExit = { _ in exit.fulfill() }
         await fulfillment(of: [exit], timeout: 10)
+        #else
+        throw XCTSkip("LocalPty is only supported on macOS")
+        #endif
     }
 }

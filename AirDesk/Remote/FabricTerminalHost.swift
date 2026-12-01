@@ -87,6 +87,7 @@ enum FabricTerminalHostError: Error, LocalizedError {
     }
 }
 
+#if os(macOS)
 final class LocalPty: FabricPtyHandle, @unchecked Sendable {
     var onOutput: ((Data) -> Void)?
     var onExit: ((Int32) -> Void)?
@@ -212,12 +213,17 @@ final class LocalPty: FabricPtyHandle, @unchecked Sendable {
         return -1
     }
 }
+#endif
 
 struct LocalPtySpawner: FabricPtySpawner {
     var shell: String? = nil
 
     func spawn() throws -> any FabricPtyHandle {
+        #if os(macOS)
         try LocalPty(shell: shell)
+        #else
+        throw FabricTerminalHostError.spawnFailed("Local PTY is not supported on this platform")
+        #endif
     }
 }
 
