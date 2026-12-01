@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::mpsc::sync_channel;
@@ -30,8 +30,20 @@ pub fn serve_unix(path: &Path, daemon: Arc<Daemon>) -> io::Result<()> {
     Ok(())
 }
 
+pub fn serve_stdio(daemon: Arc<Daemon>) -> io::Result<()> {
+    handle_stream(BufReader::new(io::stdin()), io::stdout(), daemon)
+}
+
 pub fn handle_connection(stream: UnixStream, daemon: Arc<Daemon>) -> io::Result<()> {
     let writer = stream.try_clone()?;
+    handle_stream(BufReader::new(stream), writer, daemon)
+}
+
+pub fn handle_stream<R, W>(mut reader: R, writer: W, daemon: Arc<Daemon>) -> io::Result<()>
+where
+    R: Read,
+    W: Write + Send + 'static,
+{
     let (sender, receiver) = sync_channel::<TerminalFrame>(256);
     let writer_thread = thread::spawn(move || {
         let mut writer = writer;
@@ -39,10 +51,12 @@ pub fn handle_connection(stream: UnixStream, daemon: Arc<Daemon>) -> io::Result<
             if frame.write_to(&mut writer).is_err() {
                 break;
             }
+            if writer.flush().is_err() {
+                break;
+            }
         }
     });
 
-    let mut reader = BufReader::new(stream);
     let mut client_id = None;
     loop {
         match TerminalFrame::read_from(&mut reader) {

@@ -38,11 +38,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewAssetLoader
 import com.airdesk.android.AppViewModel
 import com.airdesk.android.BuildConfig
+import com.airdesk.android.input.AndroidInputRouter
+import com.airdesk.android.input.AndroidTrackpadSurface
+import com.airdesk.android.input.InputLease
+import com.airdesk.android.input.InputLeaseRegistry
 import com.airdesk.android.remote.AndroidSSHService
 import com.airdesk.android.remote.RemoteSSHHostBridge
+import com.airdesk.android.ui.components.ScreenHeader
 import com.airdesk.android.workspace.AndroidWorkspaceHost
 import com.airdesk.android.workspace.DisplaySessionSnapshot
 import java.io.ByteArrayInputStream
+import java.util.UUID
+import kotlinx.coroutines.awaitCancellation
 
 @Suppress("DEPRECATION")
 @SuppressLint("SetJavaScriptEnabled")
@@ -58,11 +65,49 @@ fun PresentationScreen(viewModel: AppViewModel) {
     }
     val remoteProfile = viewModel.remoteTerminalProfile
     val remoteController = viewModel.remoteTerminalService
-    var showRemoteSettings by remember { mutableStateOf(false) }
     var snapshot by remember(session) { mutableStateOf(session.snapshot()) }
+    var trackpadEnabled by remember { mutableStateOf(false) }
+    val inputLeases = remember(session) { InputLeaseRegistry() }
+    val inputOwner = viewModel.identity?.deviceId ?: "android-local"
+    val inputRouter = remember(session, host) {
+        AndroidInputRouter(
+            leases = inputLeases,
+            frameSink = { frame ->
+                host.sendPointerMove(frame.x.toDouble(), frame.y.toDouble(), frame.buttonMask)
+            },
+        )
+    }
 
     LaunchedEffect(Unit) {
         viewModel.ensureRemoteTerminalService()
+    }
+
+    LaunchedEffect(trackpadEnabled) {
+        if (!trackpadEnabled) {
+            inputRouter.cancel()
+            return@LaunchedEffect
+        }
+        val now = System.currentTimeMillis()
+        val workspaceId = session.snapshot().workspace
+        val lease = InputLease(
+            leaseId = UUID.randomUUID().toString(),
+            controllerDeviceId = inputOwner,
+            workspaceId = workspaceId,
+            applicationId = "airdesk.presentation",
+            sessionId = session.sessionId,
+            epochLow = 0,
+            issuedAtEpochMillis = now,
+            expiresAtEpochMillis = now + 8 * 60 * 60 * 1_000L,
+            auditId = UUID.randomUUID().toString(),
+        )
+        inputLeases.grant(lease)
+        inputRouter.activate(lease.leaseId, inputOwner)
+        try {
+            awaitCancellation()
+        } finally {
+            inputRouter.cancel()
+            inputLeases.remove(lease.leaseId)
+        }
     }
 
     LaunchedEffect(remoteProfile) {
@@ -120,102 +165,31 @@ fun PresentationScreen(viewModel: AppViewModel) {
         }
     }
 
-    val displaySummary = snapshot.displayStream?.let { stream ->
-        "${stream.state.wire} · ${stream.codec.wire} " +
-            (if (stream.hardwareAccelerated) "hardware" else "software") +
-            (if (stream.fallback) " fallback" else "") +
-            " · ${stream.width}×${stream.height} · " +
-            "${stream.metrics.encodedFrames} frames"
-    } ?: "idle · no codec"
-    val projectedWindows = viewModel.windowProjections.list()
-
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
+        ScreenHeader(
+            title = "Remote",
+            subtitle = "Your desktop is ready.",
+        )
+
+        OutlinedButton(
+            onClick = { trackpadEnabled = !trackpadEnabled },
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Presentation", style = MaterialTheme.typography.headlineMedium)
-            OutlinedButton(onClick = { showRemoteSettings = true }) {
-                Text("SSH setup")
-            }
+            Text(if (trackpadEnabled) "Touchpad on" else "Use touchpad")
         }
-        Text(
-            "DesktopShell is served from bundled assets through WebViewAssetLoader at a stable " +
-                "https origin. External navigation and non-local requests are blocked.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            AndroidWorkspaceHost.START_URL,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            "Bridge ${snapshot.phase.wire} · session ${snapshot.sessionId.take(12)} · " +
-                "generation ${snapshot.generation} · ${snapshot.workspace}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Text(
-            "Runtime ${snapshot.runtimeState ?: "waiting"} · viewport " +
-                (snapshot.viewport?.let { "${it.width}×${it.height}" } ?: "—") +
-                " · terminal ${snapshot.terminalStatus ?: "idle"}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            "Remote ${remoteProfile.destination} · " +
-                (if (remoteProfile.enabled) "enabled" else "disabled") +
-                " · " +
-                (if (viewModel.remoteTerminalLeaseId != null) {
-                    "authorized"
-                } else {
-                    "not authorized"
-                }) +
-                (viewModel.remoteTerminalMessage?.let { " · $it" } ?: ""),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            "Display $displaySummary",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        projectedWindows.firstOrNull()?.let { projection ->
-            Text(
-                "Window sling ${projection.state.wire} · ${projection.identity.title} · " +
-                    "revision ${projection.surfaceRevision} · compute ${projection.computeLocation}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        snapshot.displayStream?.lastError?.let { error ->
-            Text(
-                "Display error: $error",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
+
         snapshot.lastError?.let { error ->
             Text(
-                "Desktop error: $error",
-                style = MaterialTheme.typography.labelSmall,
+                "Something went wrong: $error",
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        snapshot.lastBridgeRejection?.let { rejection ->
-            Text(
-                "Bridge rejection: $rejection",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-        Spacer(Modifier.height(12.dp))
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -287,33 +261,16 @@ fun PresentationScreen(viewModel: AppViewModel) {
                     }
                 },
             )
+            if (trackpadEnabled) {
+                AndroidTrackpadSurface(
+                    router = inputRouter,
+                    modifier = Modifier.fillMaxSize(),
+                    onClick = { x, y, button -> host.sendPointerClick(x, y, button) },
+                )
+            }
         }
     }
 
-    if (showRemoteSettings) {
-        RemoteTerminalSettingsDialog(
-            profile = remoteProfile,
-            status = viewModel.remoteTerminalMessage,
-            leaseAuthorized = viewModel.remoteTerminalLeaseId != null,
-            serviceConnected = remoteController != null,
-            onDismiss = {
-                showRemoteSettings = false
-                viewModel.clearRemoteTerminalMessage()
-            },
-            onApply = { draft, authorize ->
-                val error = viewModel.applyRemoteTerminalProfile(draft, authorize)
-                if (error == null) {
-                    host.updateRemoteTerminalProfile(
-                        profile = viewModel.remoteTerminalProfile,
-                        restart = true,
-                    )
-                    showRemoteSettings = false
-                }
-                error
-            },
-            onAuthorize = { viewModel.authorizeRemoteTerminal() },
-        )
-    }
 }
 
 private fun isLocalAsset(uri: Uri): Boolean =

@@ -6,8 +6,21 @@ import com.airdesk.core.coreIsAbiCompatible
 import com.airdesk.core.coreSmokeLabel
 
 object CoreFFISmoke {
-    fun label(): String? = if (BuildConfig.DEBUG) coreSmokeLabel() else null
+    private val status: Pair<String?, Boolean> by lazy {
+        if (!BuildConfig.DEBUG) {
+            null to false
+        } else {
+            runCatching {
+                coreSmokeLabel() to coreIsAbiCompatible(coreAbiVersion())
+            }.getOrElse {
+                null to false
+            }
+        }
+    }
 
-    fun isCurrentAbiCompatible(): Boolean =
-        BuildConfig.DEBUG && coreIsAbiCompatible(coreAbiVersion())
+    val isAvailable: Boolean get() = status.first != null
+
+    fun label(): String? = status.first
+
+    fun isCurrentAbiCompatible(): Boolean = status.second
 }

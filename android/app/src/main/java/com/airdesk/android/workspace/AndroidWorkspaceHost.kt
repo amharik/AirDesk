@@ -76,6 +76,31 @@ class AndroidWorkspaceHost(
         session.markTerminalStatus(message)
     }
 
+    fun sendPointerMove(x: Double, y: Double, buttonMask: Int) {
+        if (!x.isFinite() || !y.isFinite()) return
+        sendControl(
+            "pointerMove",
+            mapOf(
+                "x" to x.coerceIn(0.0, 1.0).toString(),
+                "y" to y.coerceIn(0.0, 1.0).toString(),
+                "buttonMask" to buttonMask.toString(),
+            ),
+        )
+    }
+
+    fun sendPointerClick(x: Double, y: Double, button: Int = 0) {
+        if (!x.isFinite() || !y.isFinite()) return
+        sendControl(
+            "pointerClick",
+            mapOf(
+                "x" to x.coerceIn(0.0, 1.0).toString(),
+                "y" to y.coerceIn(0.0, 1.0).toString(),
+                "button" to button.coerceIn(0, 2).toString(),
+                "clickCount" to "1",
+            ),
+        )
+    }
+
     fun updateRemoteTerminalProfile(profile: RemoteTerminalProfileDraft, restart: Boolean = false) {
         val configuration = profile.configurationOrNull()
         val enabled = profile.enabled && configuration != null
