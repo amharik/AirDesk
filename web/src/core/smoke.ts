@@ -15,7 +15,17 @@ export interface CoreAdfpModule {
   coreAdfpDecode(data: Uint8Array, nowEpochMillis: number): string;
 }
 
+export interface CorePairingModule {
+  coreSpake2plusRegistrationRecord(w1: Uint8Array): Uint8Array;
+}
+
 export type CoreSmokeLoader = () => Promise<CoreSmokeModule>;
+
+export function probeCorePairingSupport(module: unknown): boolean {
+  if (typeof module !== 'object' || module === null) return false;
+  const candidate = module as Partial<CorePairingModule>;
+  return typeof candidate.coreSpake2plusRegistrationRecord === 'function';
+}
 
 export function probeCoreAdfpSupport(module: unknown): boolean {
   if (typeof module !== 'object' || module === null) return false;

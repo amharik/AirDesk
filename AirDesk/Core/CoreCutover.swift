@@ -79,13 +79,22 @@ enum CoreEnvelopeSupport {
     }()
 }
 
+enum CorePairingSupport {
+    static let isAvailable: Bool = {
+        let w1 = Data(repeating: 0, count: 32)
+        w1[0] = 2
+        return ((try? coreSpake2plusRegistrationRecord(w1: w1)) != nil)
+    }()
+}
+
 enum CoreCutoverPolicy {
     static func resolve(
         feature: CoreFeature,
         requested: CoreFeaturePath,
         movementAvailable: Bool = CoreMovementSupport.isAvailable,
         syncAvailable: Bool = CoreSyncSupport.isAvailable,
-        envelopeAvailable: Bool = CoreEnvelopeSupport.isAvailable
+        envelopeAvailable: Bool = CoreEnvelopeSupport.isAvailable,
+        pairingAvailable: Bool = CorePairingSupport.isAvailable
     ) -> CoreFeatureSelection {
         guard requested == .core else {
             return CoreFeatureSelection(
@@ -115,8 +124,8 @@ enum CoreCutoverPolicy {
             return CoreFeatureSelection(
                 feature: feature,
                 requested: requested,
-                active: .native,
-                reason: .independentReviewRequired
+                active: pairingAvailable ? .core : .native,
+                reason: pairingAvailable ? .none : .bindingUnavailable
             )
         case .sync:
             return CoreFeatureSelection(

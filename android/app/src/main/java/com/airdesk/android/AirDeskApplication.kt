@@ -7,6 +7,8 @@ import com.airdesk.android.core.CoreFFISmoke
 import com.airdesk.android.core.CoreCutoverAvailability
 import com.airdesk.android.core.CoreCutoverStore
 import com.airdesk.android.core.CoreEnvelopeSupport
+import com.airdesk.android.core.CorePairingSupport
+import com.airdesk.android.core.CoreSyncSupport
 import com.airdesk.android.fabric.IrohFabricPeer
 import com.airdesk.android.identity.DeviceIdentity
 import com.airdesk.android.identity.DeviceIdentityStore
@@ -14,7 +16,11 @@ import com.airdesk.android.pairing.NonceStore
 import com.airdesk.android.pairing.PairingService
 import com.airdesk.android.pairing.PeerRegistry
 import com.airdesk.android.pairing.SharedPreferencesKeyValueStore
+import com.airdesk.android.sync.WorkspaceSyncManager
 import computer.iroh.IrohAndroid
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class AirDeskApplication : Application() {
     override fun onCreate() {
@@ -36,11 +42,23 @@ class AppContainer(context: Context) {
     val identityStore = DeviceIdentityStore(context)
     val coreCutover = CoreCutoverStore(
         keyValueStore,
-        CoreCutoverAvailability(envelope = CoreEnvelopeSupport.isAvailable),
+        CoreCutoverAvailability(
+            envelope = CoreEnvelopeSupport.isAvailable,
+            pairing = CorePairingSupport.isAvailable,
+            sync = CoreSyncSupport.isAvailable,
+        ),
     )
     val identity: DeviceIdentity by lazy { identityStore.loadOrCreate() }
     val peerRegistry = PeerRegistry(keyValueStore)
     val nonceStore = NonceStore(keyValueStore)
     val pairingService = PairingService(peerRegistry, nonceStore)
     val irohPeer: IrohFabricPeer by lazy { IrohFabricPeer(context) }
+
+    val workspaceSync: WorkspaceSyncManager by lazy {
+        WorkspaceSyncManager(
+            cutover = coreCutover,
+            keyValueStore = keyValueStore,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        )
+    }
 }

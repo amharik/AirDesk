@@ -159,7 +159,7 @@ final class AppSettings: ObservableObject {
         browserVideoEnabled = defaults.object(forKey: Key.browserVideoEnabled) as? Bool ?? false
         coreMovementPath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.coreMovement) ?? "") ?? .native
         coreEnvelopePath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.coreEnvelope) ?? "") ?? .core
-        corePairingPath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.corePairing) ?? "") ?? .native
+        corePairingPath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.corePairing) ?? "") ?? .core
         coreSyncPath = CoreFeaturePath(rawValue: defaults.string(forKey: Key.coreSync) ?? "") ?? .native
         if let raw = defaults.string(forKey: Key.displayMode), let mode = DisplayPresentationMode(rawValue: raw) {
             displayMode = mode
