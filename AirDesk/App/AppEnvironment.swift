@@ -29,7 +29,8 @@ final class AppEnvironment: ObservableObject {
             display: display,
             cast: cast,
             entitlements: entitlements,
-            fabric: fabric
+            fabric: fabric,
+            terminalFabricTransport: terminalFabricTransport
         )
     }()
 
@@ -55,6 +56,7 @@ final class AppEnvironment: ObservableObject {
 
     private var workspaceBootstrapper: WorkspaceBootstrapper?
     private(set) var workspaceSyncRuntime: WorkspaceSyncRuntime?
+    private(set) var terminalHost: FabricTerminalHost?
     private var workspaceBootstrapKey: SymmetricKey?
     private var pendingKeyGrants: [String: Data] = [:]
     private var bootstrapped = false
@@ -128,6 +130,17 @@ final class AppEnvironment: ObservableObject {
             }
             .store(in: &cancellables)
 
+        applyTerminalHost(enabled: settings.terminalHostEnabled)
+        settings.$terminalHostEnabled
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] enabled in
+                Task { @MainActor in
+                    self?.applyTerminalHost(enabled: enabled)
+                }
+            }
+            .store(in: &cancellables)
+
         display.setPresentationMode(settings.displayMode)
         display.onExternalDisplayConnected = { [weak self] container in
             self?.session.externalDisplayDidConnect(container)
@@ -179,7 +192,11 @@ final class AppEnvironment: ObservableObject {
             self?.session.fabricDidReceive(frame)
         }
         fabric.onTerminalFrame = { [weak self] payload in
-            self?.terminalFabricTransport.ingest(payload)
+            guard let self else { return }
+            self.terminalFabricTransport.ingest(payload)
+            if let frame = try? TerminalFabricCodec.decode(payload) {
+                self.terminalHost?.handle(frame)
+            }
         }
         terminalFabricTransport.outbound = { [weak self] payload in
             guard let self else { throw AirdeskdTransportError.notConnected }
@@ -385,6 +402,24 @@ final class AppEnvironment: ObservableObject {
         browserPairingBridge?.cancel()
         browserEndpoint.detachPairingBridge()
         browserPairingBridge = nil
+    }
+
+    func applyTerminalHost(enabled: Bool) {
+        guard enabled else {
+            terminalHost?.close()
+            terminalHost = nil
+            return
+        }
+        guard terminalHost == nil else { return }
+        let host = FabricTerminalHost(spawner: LocalPtySpawner())
+        host.outbound = { [weak self] frame in
+            guard let self,
+                  let payload = try? TerminalFabricCodec.encode(frame) else { return }
+            DispatchQueue.main.async {
+                _ = self.fabric.sendTerminal(payload)
+            }
+        }
+        terminalHost = host
     }
 
     func applyBrowserVideoProvider(enabled: Bool) {

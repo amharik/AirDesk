@@ -174,7 +174,7 @@ struct SettingsView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("SSH remote terminal")
+                        Text("Remote terminal")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.9))
                         Text(settings.remoteTerminalEnabled
@@ -188,7 +188,9 @@ struct SettingsView: View {
                     Spacer()
 
                     CapsuleBadge(
-                        text: settings.remoteTerminalEnabled ? "SSH" : "Local",
+                        text: settings.remoteTerminalEnabled
+                            ? (settings.remoteTerminalTransport == .airdeskd ? "Iroh" : "SSH")
+                            : "Local",
                         tint: settings.remoteTerminalEnabled ? ADTheme.accent : ADTheme.textTertiary
                     )
                 }

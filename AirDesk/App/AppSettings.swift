@@ -17,6 +17,8 @@ final class AppSettings: ObservableObject {
         static let remoteTerminalUsername = "airdesk.remoteTerminal.username"
         static let remoteTerminalHostKey = "airdesk.remoteTerminal.hostKey"
         static let remoteTerminalStartupCommand = "airdesk.remoteTerminal.startupCommand"
+        static let remoteTerminalTransport = "airdesk.remoteTerminal.transport"
+        static let terminalHostEnabled = "airdesk.terminal.host.enabled"
         static let fabricEnabled = "airdesk.fabric.enabled"
         static let fabricInputForwarding = "airdesk.fabric.inputForwarding"
         static let fabricRelayURLs = "airdesk.fabric.relayURLs"
@@ -65,6 +67,14 @@ final class AppSettings: ObservableObject {
 
     @Published var remoteTerminalEnabled: Bool {
         didSet { defaults.set(remoteTerminalEnabled, forKey: Key.remoteTerminalEnabled) }
+    }
+
+    @Published var remoteTerminalTransport: RemoteTerminalTransport {
+        didSet { defaults.set(remoteTerminalTransport.rawValue, forKey: Key.remoteTerminalTransport) }
+    }
+
+    @Published var terminalHostEnabled: Bool {
+        didSet { defaults.set(terminalHostEnabled, forKey: Key.terminalHostEnabled) }
     }
 
     @Published var remoteTerminalHost: String {
@@ -126,6 +136,10 @@ final class AppSettings: ObservableObject {
         showInteractionHints = defaults.object(forKey: Key.showHints) as? Bool ?? true
         desktopAppearance = defaults.string(forKey: Key.desktopAppearance) ?? "dark"
         remoteTerminalEnabled = defaults.object(forKey: Key.remoteTerminalEnabled) as? Bool ?? false
+        remoteTerminalTransport = RemoteTerminalTransport(
+            rawValue: defaults.string(forKey: Key.remoteTerminalTransport) ?? ""
+        ) ?? .ssh
+        terminalHostEnabled = defaults.object(forKey: Key.terminalHostEnabled) as? Bool ?? false
         remoteTerminalHost = defaults.string(forKey: Key.remoteTerminalHost) ?? ""
         remoteTerminalPort = defaults.object(forKey: Key.remoteTerminalPort) as? Int ?? 22
         remoteTerminalUsername = defaults.string(forKey: Key.remoteTerminalUsername) ?? ""
@@ -205,7 +219,8 @@ final class AppSettings: ObservableObject {
             username: remoteTerminalUsername,
             hostKey: remoteTerminalHostKey,
             startupCommand: remoteTerminalStartupCommand,
-            password: remoteTerminalPassword
+            password: remoteTerminalPassword,
+            transport: remoteTerminalTransport
         )
     }
 
@@ -248,6 +263,8 @@ final class AppSettings: ObservableObject {
         displayMode = .extended
         runtimeChoice = .wanixDesktop
         remoteTerminalEnabled = false
+        remoteTerminalTransport = .ssh
+        terminalHostEnabled = false
         remoteTerminalHost = ""
         remoteTerminalPort = 22
         remoteTerminalUsername = ""

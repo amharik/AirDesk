@@ -34,6 +34,27 @@ enum RemoteTerminalProfileError: LocalizedError, Equatable {
     }
 }
 
+enum RemoteTerminalTransport: String, Codable, Sendable, CaseIterable {
+    case ssh
+    case airdeskd
+
+    var title: String {
+        switch self {
+        case .ssh: return "SSH"
+        case .airdeskd: return "Paired host daemon"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .ssh:
+            return "Attach to a remote PTY over pinned SSH."
+        case .airdeskd:
+            return "Resume the paired host's persistent PTY over the Iroh fabric; the shell survives disconnects and app restarts."
+        }
+    }
+}
+
 struct RemoteTerminalProfile: Equatable, Sendable {
     var enabled: Bool
     var host: String
@@ -42,6 +63,7 @@ struct RemoteTerminalProfile: Equatable, Sendable {
     var hostKey: String
     var startupCommand: String
     var password: String
+    var transport: RemoteTerminalTransport = .ssh
 
     var isConfigured: Bool {
         (try? makeConfiguration()) != nil
