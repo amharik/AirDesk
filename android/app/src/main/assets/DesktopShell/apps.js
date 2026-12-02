@@ -126,6 +126,7 @@
     sidebar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 4.5v15"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></svg>',
     forward: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m10 6 6 6-6 6"/></svg>',
+    refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0 2 5.3"/><path d="M20 4v7h-7"/></svg>',
     apple: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.6c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.7.8-3.4.8-.7 0-1.8-.8-3-.8-1.5 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.3 2.9 2.2 1.2 0 1.6-.7 3.1-.7 1.4 0 1.8.7 3 .7 1.2 0 2.1-1.1 2.9-2.3.9-1.3 1.3-2.6 1.3-2.7-.1 0-2.8-1.1-2.8-3.5ZM14.2 5.8c.6-.8 1.1-1.9 1-3-.9 0-2 .6-2.7 1.4-.6.7-1.1 1.8-1 2.9 1 .1 2.1-.5 2.7-1.3Z"/></svg>'
   };
 
@@ -161,7 +162,7 @@
       render: function () {
         var favorites = ['AirDesk', 'Workspace', 'Documents', 'Applications', 'Trash'];
         var side = favorites.map(function (item, index) {
-          return '<button class="side-item' + (index === 0 ? ' selected' : '') + '" data-filter="' + item + '">' +
+          return '<button type="button" class="side-item' + (index === 0 ? ' selected' : '') + '" data-filter="' + item + '">' +
             '<span class="side-glyph">' + (item === 'AirDesk' ? icons.welcome : item === 'Trash' ? icons.trash : icons.folder) + '</span>' +
             '<span>' + item + '</span>' +
             '</button>';
@@ -171,17 +172,22 @@
           '<aside class="finder-side">' +
             '<div class="side-section-label">Favorites</div>' + side +
             '<div class="side-section-label">Locations</div>' +
-            '<button class="side-item" data-filter="iCloud"><span class="side-glyph">' + icons.disk + '</span><span>AirDesk Disk</span></button>' +
-            '<button class="side-item" data-filter="Network"><span class="side-glyph">' + icons.wifi + '</span><span>Network</span></button>' +
+            '<button type="button" class="side-item" data-filter="iCloud"><span class="side-glyph">' + icons.disk + '</span><span>AirDesk Disk</span></button>' +
+            '<button type="button" class="side-item" data-filter="Network"><span class="side-glyph">' + icons.wifi + '</span><span>Network</span></button>' +
           '</aside>' +
           '<section class="finder-main">' +
             '<header class="finder-toolbar">' +
               '<div class="finder-nav">' +
-                '<button class="icon-button" aria-label="Back">' + icons.back + '</button>' +
-                '<button class="icon-button is-disabled" aria-label="Forward">' + icons.forward + '</button>' +
+                '<button type="button" class="icon-button is-disabled" data-nav-back disabled aria-label="Back">' + icons.back + '</button>' +
+                '<button type="button" class="icon-button is-disabled" data-nav-forward disabled aria-label="Forward">' + icons.forward + '</button>' +
               '</div>' +
               '<div class="finder-location"><span class="loc-icon">' + icons.folder + '</span><span class="loc-title">AirDesk</span></div>' +
-              '<div class="finder-tools"><button class="icon-button" aria-label="Toggle sidebar">' + icons.sidebar + '</button><span class="finder-tool-label">' + icons.search + ' Search</span></div>' +
+              '<div class="finder-tools">' +
+                '<button type="button" class="icon-button" data-finder-new-note aria-label="New note" title="New note">' + icons.plus + '</button>' +
+                '<button type="button" class="icon-button" data-finder-refresh aria-label="Refresh" title="Refresh">' + icons.refresh + '</button>' +
+                '<button type="button" class="icon-button" data-toggle-sidebar aria-label="Toggle sidebar" aria-pressed="true" title="Toggle sidebar">' + icons.sidebar + '</button>' +
+                '<label class="finder-search-wrap">' + icons.search + '<input type="search" class="finder-search" data-finder-search placeholder="Filter…" aria-label="Filter items"></label>' +
+              '</div>' +
             '</header>' +
             '<div class="finder-grid" data-grid>' +
               '<div class="empty-state"><span class="empty-glyph">' + icons.folder + '</span><strong>Connecting to Wanix</strong><span>Reading the live workspace.</span></div>' +
@@ -191,11 +197,29 @@
         '</div>';
       },
       mount: function (root, api) {
+        var container = root.querySelector('.finder');
         var grid = root.querySelector('[data-grid]');
         var status = root.querySelector('[data-status]');
         var title = root.querySelector('.loc-title');
+        var backBtn = root.querySelector('[data-nav-back]');
+        var forwardBtn = root.querySelector('[data-nav-forward]');
+        var sidebarBtn = root.querySelector('[data-toggle-sidebar]');
+        var refreshBtn = root.querySelector('[data-finder-refresh]');
+        var newNoteBtn = root.querySelector('[data-finder-new-note]');
+        var searchInput = root.querySelector('[data-finder-search]');
         var currentPath = '.';
         var loadToken = 0;
+        var history = [];
+        var historyIndex = -1;
+        var currentView = { kind: 'path', path: '.', label: 'AirDesk', filter: 'AirDesk' };
+        var currentEntries = [];
+        var appList = [
+          { id: 'terminal', label: 'Terminal' },
+          { id: 'workbench', label: 'Workbench' },
+          { id: 'notes', label: 'Notes' },
+          { id: 'settings', label: 'Settings' },
+          { id: 'welcome', label: 'AirDesk' }
+        ];
         var locations = {
           AirDesk: '.',
           Workspace: 'opfs',
@@ -212,8 +236,32 @@
           return path === '.' || !path ? name : path + '/' + name;
         }
 
-        function showEmpty(heading, detail) {
-          grid.innerHTML = '<div class="empty-state"><span class="empty-glyph">' + icons.folder + '</span><strong>' + escapeHTML(heading) + '</strong><span>' + escapeHTML(detail) + '</span></div>';
+        function updateNavButtons() {
+          var canBack = historyIndex > 0;
+          var canForward = historyIndex >= 0 && historyIndex < history.length - 1;
+          backBtn.disabled = !canBack;
+          backBtn.classList.toggle('is-disabled', !canBack);
+          forwardBtn.disabled = !canForward;
+          forwardBtn.classList.toggle('is-disabled', !canForward);
+        }
+
+        function pushHistory(entry) {
+          var current = history[historyIndex];
+          if (current && current.kind === entry.kind && current.path === entry.path && current.filter === entry.filter) {
+            updateNavButtons();
+            return;
+          }
+          history = history.slice(0, historyIndex + 1);
+          history.push(entry);
+          historyIndex = history.length - 1;
+          updateNavButtons();
+        }
+
+        function showEmpty(heading, detail, action) {
+          var actionHTML = action
+            ? '<button type="button" class="empty-action-btn" data-empty-action="' + escapeHTML(action.id) + '">' + escapeHTML(action.label) + '</button>'
+            : '';
+          grid.innerHTML = '<div class="empty-state"><span class="empty-glyph">' + icons.folder + '</span><strong>' + escapeHTML(heading) + '</strong><span>' + escapeHTML(detail) + '</span>' + actionHTML + '</div>';
         }
 
         function liveTile(entry, path) {
@@ -223,38 +271,116 @@
           var kind = isDir ? 'folder' : /\.(js|json|html|css|go|sh|wasm)$/i.test(name) ? 'code' : 'doc';
           var glyph = isDir ? icons.folder : kind === 'code' ? icons.code : icons.document;
           var meta = isDir ? 'Folder' : kind === 'code' ? 'Wanix file' : 'Text file';
-          return '<button class="file-tile" data-path="' + escapeHTML(child) + '" data-kind="' + (isDir ? 'folder' : 'file') + '">' +
+          return '<button type="button" class="file-tile" data-path="' + escapeHTML(child) + '" data-kind="' + (isDir ? 'folder' : 'file') + '">' +
             '<span class="file-art file-' + kind + '">' + glyph + '</span>' +
             '<span class="file-name">' + escapeHTML(name) + '</span>' +
             '<span class="file-meta">' + meta + '</span></button>';
         }
 
-        function loadPath(path, label) {
+        function renderCurrentItems() {
+          var query = (searchInput.value || '').trim().toLowerCase();
+          if (currentView.kind === 'applications') {
+            var filteredApps = appList.filter(function (app) {
+              return !query || app.label.toLowerCase().indexOf(query) !== -1 || app.id.indexOf(query) !== -1;
+            });
+            if (!filteredApps.length) {
+              showEmpty('No matching applications', 'Clear the filter to see all bundled apps.', { id: 'clear-filter', label: 'Clear filter' });
+              status.textContent = '0 of ' + appList.length + ' applications';
+              return;
+            }
+            grid.innerHTML = filteredApps.map(function (app) { return iconTile(app.id, app.label); }).join('');
+            status.textContent = query
+              ? filteredApps.length + ' of ' + appList.length + ' applications'
+              : appList.length + ' applications';
+            return;
+          }
+          if (currentView.kind !== 'path') return;
+          var path = currentView.path;
+          var filtered = currentEntries.filter(function (entry) {
+            if (!query) return true;
+            var cleanName = entry.charAt(entry.length - 1) === '/' ? entry.slice(0, -1) : entry;
+            return cleanName.toLowerCase().indexOf(query) !== -1;
+          });
+          if (!currentEntries.length) {
+            showEmpty('This folder is empty', 'Create a note or open Terminal to add files.', { id: 'open-terminal', label: 'Open Terminal' });
+            status.textContent = '0 items · ' + (path === '.' ? '/' : path);
+            return;
+          }
+          if (!filtered.length) {
+            showEmpty('No matching items', 'No files in ' + (path === '.' ? '/' : path) + ' match "' + searchInput.value.trim() + '".', { id: 'clear-filter', label: 'Clear filter' });
+            status.textContent = '0 of ' + currentEntries.length + ' items · ' + (path === '.' ? '/' : path);
+            return;
+          }
+          grid.innerHTML = filtered.map(function (entry) { return liveTile(entry, path); }).join('');
+          status.textContent = query
+            ? filtered.length + ' of ' + currentEntries.length + ' items · ' + (path === '.' ? '/' : path)
+            : currentEntries.length + (currentEntries.length === 1 ? ' item · ' : ' items · ') + (path === '.' ? '/' : path);
+        }
+
+        function selectSideByFilter(filterName) {
+          root.querySelectorAll('.side-item').forEach(function (item) {
+            item.classList.toggle('selected', !!filterName && item.getAttribute('data-filter') === filterName);
+          });
+        }
+
+        function loadPath(path, label, options) {
+          options = options || {};
           currentPath = path;
-          title.textContent = label || basename(path);
+          currentView = { kind: 'path', path: path, label: label || basename(path), filter: options.filter || null };
+          if (!options.keepSearch) searchInput.value = '';
+          if (!options.fromHistory) pushHistory(currentView);
+          selectSideByFilter(currentView.filter);
+          title.textContent = currentView.label;
           status.textContent = 'Reading ' + (path === '.' ? '/' : path) + '…';
           showEmpty('Reading Wanix workspace', path === '.' ? '/' : path);
           var token = ++loadToken;
           window.AirDeskKernel.list(path).then(function (entries) {
             if (token !== loadToken) return;
-            entries = entries || [];
-            if (!entries.length) {
-              showEmpty('This folder is empty', 'Create files from the live Terminal.');
-              status.textContent = '0 items · ' + (path === '.' ? '/' : path);
-              return;
-            }
-            grid.innerHTML = entries.map(function (entry) { return liveTile(entry, path); }).join('');
-            status.textContent = entries.length + ' items · ' + (path === '.' ? '/' : path);
+            currentEntries = entries || [];
+            renderCurrentItems();
           }).catch(function (error) {
             if (token !== loadToken) return;
-            showEmpty('Could not read ' + (path === '.' ? '/' : path), String(error && error.message || error));
+            currentEntries = [];
+            showEmpty('Could not read ' + (path === '.' ? '/' : path), String(error && error.message || error), { id: 'retry-load', label: 'Retry' });
             status.textContent = 'Unavailable';
           });
         }
 
-        function selectSide(button) {
-          root.querySelectorAll('.side-item').forEach(function (item) { item.classList.remove('selected'); });
-          button.classList.add('selected');
+        function openSpecialView(filter, fromHistory) {
+          loadToken++;
+          currentEntries = [];
+          searchInput.value = '';
+          if (filter === 'Trash') {
+            currentView = { kind: 'trash', path: null, label: 'Trash', filter: 'Trash' };
+            if (!fromHistory) pushHistory(currentView);
+            selectSideByFilter('Trash');
+            title.textContent = 'Trash';
+            grid.innerHTML = '<div class="empty-state"><span class="empty-glyph">' + icons.trash + '</span><strong>Trash is empty</strong><span>Items you delete from the workspace appear here.</span></div>';
+            status.textContent = '0 items';
+          } else if (filter === 'Applications') {
+            currentView = { kind: 'applications', path: null, label: 'Applications', filter: 'Applications' };
+            if (!fromHistory) pushHistory(currentView);
+            selectSideByFilter('Applications');
+            title.textContent = 'Applications';
+            renderCurrentItems();
+          } else if (filter === 'Network') {
+            currentView = { kind: 'network', path: null, label: 'Network', filter: 'Network' };
+            if (!fromHistory) pushHistory(currentView);
+            selectSideByFilter('Network');
+            title.textContent = 'Network';
+            showEmpty('Network is unavailable', 'The live Wanix namespace runs locally.');
+            status.textContent = 'Offline';
+          }
+        }
+
+        function restoreHistoryEntry(entry) {
+          if (!entry) return;
+          if (entry.kind === 'path') {
+            loadPath(entry.path, entry.label, { fromHistory: true, filter: entry.filter });
+          } else {
+            openSpecialView(entry.filter, true);
+          }
+          updateNavButtons();
         }
 
         function chooseTile(tile, openNow) {
@@ -262,7 +388,13 @@
           grid.querySelectorAll('.file-tile').forEach(function (item) { item.classList.remove('selected'); });
           tile.classList.add('selected');
           if (!openNow) return;
+          var openApp = tile.getAttribute('data-open-app');
+          if (openApp) {
+            api.openApp(openApp);
+            return;
+          }
           var path = tile.getAttribute('data-path');
+          if (!path) return;
           if (tile.getAttribute('data-kind') === 'folder') {
             loadPath(path, basename(path));
           } else {
@@ -270,30 +402,61 @@
           }
         }
 
+        backBtn.addEventListener('click', function () {
+          if (historyIndex <= 0) return;
+          historyIndex -= 1;
+          restoreHistoryEntry(history[historyIndex]);
+        });
+        forwardBtn.addEventListener('click', function () {
+          if (historyIndex >= history.length - 1) return;
+          historyIndex += 1;
+          restoreHistoryEntry(history[historyIndex]);
+        });
+        sidebarBtn.addEventListener('click', function () {
+          var collapsed = container.classList.toggle('sidebar-collapsed');
+          sidebarBtn.setAttribute('aria-pressed', String(!collapsed));
+        });
+        refreshBtn.addEventListener('click', function () {
+          if (currentView.kind === 'path') {
+            loadPath(currentView.path, currentView.label, { fromHistory: true, keepSearch: true, filter: currentView.filter });
+          } else {
+            renderCurrentItems();
+          }
+        });
+        newNoteBtn.addEventListener('click', function () {
+          api.openApp('notes', { create: true });
+        });
+        searchInput.addEventListener('input', function () {
+          renderCurrentItems();
+        });
+
         root.querySelectorAll('.side-item').forEach(function (button) {
           button.addEventListener('click', function () {
-            selectSide(button);
             var filter = button.getAttribute('data-filter');
-            if (filter === 'Trash') {
-              title.textContent = 'Trash';
-              grid.innerHTML = '<div class="empty-state"><span class="empty-glyph">' + icons.trash + '</span><strong>Trash is empty</strong><span>Items you delete from the workspace appear here.</span></div>';
-              status.textContent = '0 items';
-            } else if (filter === 'Applications') {
-              title.textContent = 'Applications';
-              grid.innerHTML = iconTile('terminal', 'Terminal') + iconTile('workbench', 'Workbench') + iconTile('notes', 'Notes') + iconTile('settings', 'Settings') + iconTile('welcome', 'AirDesk');
-              status.textContent = '5 applications';
-            } else if (filter === 'Network') {
-              title.textContent = 'Network';
-              showEmpty('Network is unavailable', 'The live Wanix namespace runs locally.');
-              status.textContent = 'Offline';
+            if (filter === 'Trash' || filter === 'Applications' || filter === 'Network') {
+              openSpecialView(filter, false);
             } else {
-              loadPath(locations[filter] || '.', filter === 'iCloud' ? 'AirDesk Disk' : filter);
+              loadPath(locations[filter] || '.', filter === 'iCloud' ? 'AirDesk Disk' : filter, { filter: filter });
             }
             api.notify('Finder · ' + filter);
           });
         });
 
         grid.addEventListener('click', function (event) {
+          var emptyAction = event.target.closest('[data-empty-action]');
+          if (emptyAction) {
+            var actionId = emptyAction.getAttribute('data-empty-action');
+            if (actionId === 'clear-filter') {
+              searchInput.value = '';
+              renderCurrentItems();
+              searchInput.focus();
+            } else if (actionId === 'open-terminal') {
+              api.openApp('terminal');
+            } else if (actionId === 'retry-load') {
+              loadPath(currentPath, title.textContent, { fromHistory: true, filter: currentView.filter });
+            }
+            return;
+          }
           var tile = event.target.closest('.file-tile');
           if (!tile) return;
           chooseTile(tile, event.detail >= 2);
@@ -301,11 +464,18 @@
         grid.addEventListener('dblclick', function (event) {
           chooseTile(event.target.closest('.file-tile'), true);
         });
+        grid.addEventListener('keydown', function (event) {
+          if (event.key !== 'Enter') return;
+          var tile = event.target.closest('.file-tile');
+          if (!tile) return;
+          event.preventDefault();
+          chooseTile(tile, true);
+        });
 
         window.AirDeskKernel.ready.then(function () {
-          loadPath('.', 'AirDesk');
+          loadPath('.', 'AirDesk', { filter: 'AirDesk' });
         }).catch(function (error) {
-          showEmpty('Wanix kernel unavailable', String(error && error.message || error));
+          showEmpty('Wanix kernel unavailable', String(error && error.message || error), { id: 'retry-load', label: 'Retry' });
           status.textContent = 'Offline';
         });
       }
@@ -335,23 +505,20 @@
           status.textContent = text;
         }
 
-        function showRemoteStatus(text, actionLabel, action) {
+        function showStatusAction(text, actionLabel, action) {
           showStatus(text);
-          debugLog('terminal.status ' + text);
           if (!actionLabel) return;
           var button = document.createElement('button');
           button.type = 'button';
+          button.className = 'term-retry-btn';
           button.textContent = actionLabel;
-          button.style.marginLeft = '10px';
-          button.style.padding = '2px 8px';
-          button.style.border = '1px solid currentColor';
-          button.style.borderRadius = '4px';
-          button.style.background = 'transparent';
-          button.style.color = 'inherit';
-          button.style.font = 'inherit';
-          button.style.cursor = 'pointer';
           button.addEventListener('click', action);
           status.appendChild(button);
+        }
+
+        function showRemoteStatus(text, actionLabel, action) {
+          showStatusAction(text, actionLabel, action);
+          debugLog('terminal.status ' + text);
         }
 
         function mountRemoteTerminal(config) {
@@ -362,6 +529,7 @@
           host.appendChild(target);
 
           var engine = null;
+          var renderingPaused = false;
           var disconnected = false;
           var restartAttempts = 0;
           var receivedOutput = false;
@@ -491,6 +659,8 @@
                 autoResize: true,
                 cursorBlink: true,
                 announceOutput: true,
+                semanticBlocks: true,
+                agentBadge: true,
                 transport: {
                   send: function (text) {
                     pendingInput += text;
@@ -517,6 +687,7 @@
               }
               engine = created;
               target.setAttribute('data-wterm-core', 'ghostty');
+              if (typeof engine.setRenderingPaused === 'function') engine.setRenderingPaused(renderingPaused);
               return engine.connect();
             }).then(function (connected) {
               if (connected === false || disconnected) return false;
@@ -558,7 +729,19 @@
           target.setAttribute('data-wterm', '');
           host.appendChild(target);
 
+          target._term = {
+            focus: function () { if (engine) engine.focus(); },
+            input: function (data) { if (engine) engine.input(data); },
+            paste: function (data) { if (engine) engine.paste(data); },
+            setRenderingPaused: function (paused) {
+              renderingPaused = !!paused;
+              if (engine && typeof engine.setRenderingPaused === 'function') engine.setRenderingPaused(renderingPaused);
+            },
+            onData: function () { /* WTerm owns input callbacks */ }
+          };
+
           var engine = null;
+          var renderingPaused = false;
           var reader = null;
           var writer = null;
           var readerTask = null;
@@ -568,6 +751,8 @@
           var lineBuffer = '';
           var encoder = new TextEncoder();
           var removalObserver = null;
+          var resizeObserver = null;
+          var fitFrame = 0;
           var transcriptTimer = 0;
           var transcriptInFlight = false;
 
@@ -669,6 +854,10 @@
             focus: function () { if (engine) engine.focus(); },
             input: function (data) { dispatchInput('input', data); },
             paste: function (data) { dispatchInput('paste', data); },
+            setRenderingPaused: function (paused) {
+              renderingPaused = !!paused;
+              if (engine && typeof engine.setRenderingPaused === 'function') engine.setRenderingPaused(renderingPaused);
+            },
             onData: function () { /* WTerm owns input callbacks */ }
           };
 
@@ -727,6 +916,14 @@
               removalObserver.disconnect();
               removalObserver = null;
             }
+            if (resizeObserver) {
+              resizeObserver.disconnect();
+              resizeObserver = null;
+            }
+            if (fitFrame) {
+              cancelAnimationFrame(fitFrame);
+              fitFrame = 0;
+            }
             if (reader) {
               try { reader.cancel(); } catch (error) { /* already closed */ }
               reader = null;
@@ -766,7 +963,9 @@
               showStatus('Reconnecting to the live Wanix shell…');
               setTimeout(function () { mountWTerm(attempt + 1); }, 250);
             } else {
-              showStatus('Could not start the Wanix shell: ' + message);
+              showStatusAction('Could not start the Wanix shell: ' + message, 'Retry', function () {
+                mountWTerm(1);
+              });
             }
           }
 
@@ -781,6 +980,8 @@
               autoResize: true,
               cursorBlink: true,
               announceOutput: true,
+              semanticBlocks: true,
+              agentBadge: true,
               transport: {
                 send: sendText,
                 sendBinary: sendBytes,
@@ -812,6 +1013,7 @@
             }
             engine = created;
             target.setAttribute('data-wterm-core', 'ghostty');
+            if (typeof engine.setRenderingPaused === 'function') engine.setRenderingPaused(renderingPaused);
             debugLog('wterm.core=ghostty');
             queuedInput.splice(0).forEach(function (entry) {
               engine[entry.method](entry.data);
@@ -861,6 +1063,18 @@
               if (!target.isConnected) disconnect();
             });
             removalObserver.observe(document.body, { childList: true, subtree: true });
+            if (typeof ResizeObserver === 'function') {
+              resizeObserver = new ResizeObserver(function () {
+                if (disconnected || !engine || fitFrame) return;
+                fitFrame = requestAnimationFrame(function () {
+                  fitFrame = 0;
+                  if (!disconnected && engine && target.offsetWidth > 0 && target.offsetHeight > 0) {
+                    try { engine.fit(); } catch (error) { /* ignore transient fit races */ }
+                  }
+                });
+              });
+              resizeObserver.observe(host);
+            }
           }).catch(fail);
         }
 
@@ -901,7 +1115,9 @@
               showStatus('Reconnecting to the live Wanix shell…');
               setTimeout(function () { mountTerminal(attempt + 1); }, 250);
             } else {
-              showStatus('Could not start the Wanix shell: ' + String(error && error.message || error));
+              showStatusAction('Could not start the Wanix shell: ' + String(error && error.message || error), 'Retry', function () {
+                mountTerminal(1);
+              });
             }
           }
 
@@ -926,11 +1142,20 @@
           return;
         }
 
-        window.AirDeskKernel.ready.then(waitForTaskTerm).then(function () {
-          mountTerminal(1);
-        }).catch(function (error) {
-          showStatus('Wanix shell unavailable: ' + String(error && error.message || error));
-        });
+        function bootLocalTerminal() {
+          showStatus('Connecting to the live Wanix shell…');
+          window.AirDeskKernel.ready.then(waitForTaskTerm).then(function () {
+            mountTerminal(1);
+          }).catch(function (error) {
+            showStatusAction('Wanix shell unavailable: ' + String(error && error.message || error), 'Retry', function () {
+              if (window.AirDeskKernel && typeof window.AirDeskKernel.retry === 'function') {
+                window.AirDeskKernel.retry();
+              }
+              bootLocalTerminal();
+            });
+          });
+        }
+        bootLocalTerminal();
       }
     },
 
@@ -944,39 +1169,52 @@
       render: function () {
         return '<div class="notes">' +
           '<aside class="notes-list">' +
-            '<div class="notes-head"><span>Notes</span><button class="icon-button" aria-label="New note">' + icons.plus + '</button></div>' +
-            '<button class="note-row selected" data-note="welcome"><strong>Welcome to AirDesk</strong><span>Your device is the remote. Your screen is the desk.</span><small>Today</small></button>' +
-            '<button class="note-row" data-note="shortcuts"><strong>Remote shortcuts</strong><span>Touchpad, keyboard, and Dock gestures.</span><small>Yesterday</small></button>' +
-            '<button class="note-row" data-note="wanix"><strong>About Wanix</strong><span>A WebAssembly workspace in the browser.</span><small>Yesterday</small></button>' +
+            '<div class="notes-head"><span>Notes</span><button type="button" class="icon-button" data-new-note aria-label="New note" title="New note">' + icons.plus + '</button></div>' +
+            '<div class="notes-items" data-notes-items></div>' +
           '</aside>' +
           '<section class="note-main">' +
-            '<div class="note-meta"><span data-note-date>Today at 9:41 PM</span><span class="note-saved" data-saved>Saved</span></div>' +
+            '<div class="note-meta">' +
+              '<span data-note-date>Just now</span>' +
+              '<div class="note-meta-actions">' +
+                '<button type="button" class="note-delete-btn" data-note-delete hidden>Delete</button>' +
+                '<span class="note-saved" data-saved>Saved</span>' +
+              '</div>' +
+            '</div>' +
             '<input class="note-title" data-note-title value="Welcome to AirDesk" aria-label="Note title">' +
             '<textarea class="note-body" data-note-body aria-label="Note body"></textarea>' +
           '</section>' +
         '</div>';
       },
       mount: function (root, api, options) {
+        var builtinOrder = ['welcome', 'shortcuts', 'wanix'];
         var content = {
           welcome: 'AirDesk turns your ' + ((window.AD && window.AD.device) || 'device') + ' into a precise remote for a Wanix desktop.\n\nThis desktop is the same shell used on the external display and the Cast receiver. Pointer, scroll, keyboard, and text input all arrive through one normalized protocol.\n\nTry it:\n  · Swipe the touchpad to move the Air Cursor.\n  · Tap to click, double-tap to open a window.\n  · Long press and move to drag a title bar.\n  · Two-finger drag to scroll.\n  · Two-finger tap to right-click.\n  · Open the keyboard bar to type here.\n\nNothing on this desktop is a screenshot. Every window is live.',
           shortcuts: 'Air Cursor gestures\n\nOne finger move     Move pointer\nTap                 Click\nDouble tap          Double click\nLong press + move   Drag\nTwo-finger move     Scroll\nTwo-finger tap      Right click\n\nKeyboard bar\n\nEsc, Tab, Return, Backspace, arrows, and modifier keys map to native events. The keyboard field inserts text into the focused field.\n\nHardware keyboard\n\nWhen a hardware keyboard is connected, its text is forwarded over the same input channel.',
           wanix: 'Wanix is a WebAssembly-native workspace. The kernel and userland run inside the browser sandbox, so the desktop state lives with the page.\n\nAirDesk ships a live Wanix kernel inside this desktop shell. Finder and Notes read and write the same namespace. The runtime announces readiness only after its bridge is live; AirDesk never treats a page load as success.\n\nInput is normalized to 0…1 coordinates, so the same events work on a device preview, a TV, or a Cast receiver at any resolution.'
         };
+        var itemsHost = root.querySelector('[data-notes-items]');
         var title = root.querySelector('[data-note-title]');
         var body = root.querySelector('[data-note-body]');
         var saved = root.querySelector('[data-saved]');
         var date = root.querySelector('[data-note-date]');
+        var deleteBtn = root.querySelector('[data-note-delete]');
         var active = 'welcome';
         var storageKey = 'airdesk.notes.v1';
         var store = {};
         var filePath = null;
         var saveTimer = 0;
+        var fileLoadToken = 0;
+        var dirty = false;
         options = options || {};
 
         try { store = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch (error) { store = {}; }
 
+        function isBuiltin(key) {
+          return builtinOrder.indexOf(key) !== -1;
+        }
+
         function defaultTitle(key) {
-          return key === 'welcome' ? 'Welcome to AirDesk' : key === 'shortcuts' ? 'Remote shortcuts' : key === 'wanix' ? 'About Wanix' : 'Note';
+          return key === 'welcome' ? 'Welcome to AirDesk' : key === 'shortcuts' ? 'Remote shortcuts' : key === 'wanix' ? 'About Wanix' : 'Untitled note';
         }
 
         function basename(path) {
@@ -984,73 +1222,189 @@
           return parts[parts.length - 1] || 'Note';
         }
 
+        function formatTimestamp(ts) {
+          if (!ts) return 'Bundled guide';
+          try {
+            var now = new Date();
+            var value = new Date(ts);
+            if (now.getTime() - value.getTime() < 60000) return 'Just now';
+            var sameDay = now.toDateString() === value.toDateString();
+            if (sameDay) {
+              return 'Today at ' + value.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+            }
+            return value.toLocaleDateString([], { month: 'short', day: 'numeric' });
+          } catch (error) {
+            return 'Saved';
+          }
+        }
+
+        function formatShortDate(ts, key) {
+          if (!ts) return key === 'welcome' ? 'Guide' : 'Reference';
+          try {
+            var now = new Date();
+            var value = new Date(ts);
+            if (now.toDateString() === value.toDateString()) {
+              return value.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+            }
+            return value.toLocaleDateString([], { month: 'short', day: 'numeric' });
+          } catch (error) {
+            return 'Saved';
+          }
+        }
+
+        function snippetFor(text) {
+          var line = String(text || '').split('\n').map(function (s) { return s.trim(); }).filter(Boolean)[0] || 'Empty note';
+          return line.slice(0, 72);
+        }
+
+        function allNoteKeys() {
+          var custom = Object.keys(store).filter(function (key) {
+            return !isBuiltin(key) && store[key] && typeof store[key] === 'object';
+          }).sort(function (a, b) {
+            return (store[b].updatedAt || 0) - (store[a].updatedAt || 0);
+          });
+          return custom.concat(builtinOrder);
+        }
+
+        function renderList() {
+          var keys = allNoteKeys();
+          itemsHost.innerHTML = keys.map(function (key) {
+            var entry = store[key];
+            var noteTitle = (entry && entry.title) || defaultTitle(key);
+            var noteBody = entry ? entry.body : (content[key] || '');
+            var selected = !filePath && active === key;
+            return '<button type="button" class="note-row' + (selected ? ' selected' : '') + '" data-note="' + escapeHTML(key) + '">' +
+              '<strong>' + escapeHTML(noteTitle || 'Untitled note') + '</strong>' +
+              '<span>' + escapeHTML(snippetFor(noteBody)) + '</span>' +
+              '<small>' + escapeHTML(formatShortDate(entry && entry.updatedAt, key)) + '</small>' +
+            '</button>';
+          }).join('');
+        }
+
         function persistLocal() {
           try { localStorage.setItem(storageKey, JSON.stringify(store)); } catch (error) { /* local file storage can be unavailable */ }
         }
 
-        function selectRow(key) {
-          root.querySelectorAll('.note-row').forEach(function (row) {
-            row.classList.toggle('selected', !!key && row.getAttribute('data-note') === key);
+        function persistFileNow(targetPath, text) {
+          if (!targetPath) return;
+          window.AirDeskKernel.writeText(targetPath, text).then(function () {
+            if (filePath === targetPath) saved.textContent = 'Saved';
+          }).catch(function () {
+            if (filePath === targetPath) saved.textContent = 'Not saved';
           });
         }
 
+        function persistStoreNow() {
+          persistLocal();
+          window.AirDeskKernel.writeText('opfs/notes.json', JSON.stringify(store)).then(function () {
+            if (!filePath) saved.textContent = 'Saved';
+          }).catch(function () {
+            if (!filePath) saved.textContent = 'Local only';
+          });
+        }
+
+        function flushPendingSave() {
+          if (!saveTimer && !dirty) return;
+          clearTimeout(saveTimer);
+          saveTimer = 0;
+          dirty = false;
+          if (filePath) {
+            persistFileNow(filePath, body.value);
+          } else if (active) {
+            store[active] = {
+              title: title.value,
+              body: body.value,
+              updatedAt: Date.now()
+            };
+            persistStoreNow();
+          }
+        }
+
         function load(key) {
+          flushPendingSave();
+          fileLoadToken++;
           filePath = null;
           active = key;
+          title.readOnly = false;
           var stored = store[key];
           title.value = stored ? stored.title : defaultTitle(key);
           body.value = stored ? stored.body : (content[key] || '');
-          date.textContent = key === 'welcome' ? 'Today at 9:41 PM' : stored ? 'Saved in Wanix' : 'Yesterday';
+          date.textContent = stored && stored.updatedAt ? formatTimestamp(stored.updatedAt) : (isBuiltin(key) ? 'Bundled guide' : 'Just now');
           saved.textContent = stored ? 'Saved' : 'Local';
-          selectRow(key);
+          deleteBtn.hidden = isBuiltin(key);
+          renderList();
+        }
+
+        function createNote() {
+          flushPendingSave();
+          fileLoadToken++;
+          filePath = null;
+          active = 'new-' + Date.now();
+          title.readOnly = false;
+          store[active] = {
+            title: 'New note',
+            body: '',
+            updatedAt: Date.now()
+          };
+          title.value = 'New note';
+          body.value = '';
+          date.textContent = 'Just now';
+          saved.textContent = 'Draft';
+          deleteBtn.hidden = false;
+          persistLocal();
+          renderList();
+          title.focus();
+          title.select();
         }
 
         function loadFile(path) {
+          flushPendingSave();
+          var token = ++fileLoadToken;
           filePath = path;
           active = 'file:' + path;
+          title.readOnly = true;
           title.value = basename(path);
           body.value = 'Loading from Wanix…';
-          date.textContent = 'Wanix file';
+          date.textContent = 'Wanix · ' + path;
           saved.textContent = 'Loading…';
-          selectRow(null);
+          deleteBtn.hidden = true;
+          renderList();
           window.AirDeskKernel.readText(path).then(function (text) {
+            if (token !== fileLoadToken) return;
             body.value = text;
             saved.textContent = 'Loaded';
           }).catch(function (error) {
+            if (token !== fileLoadToken) return;
             body.value = '';
             saved.textContent = 'Unavailable';
             api.notify('Could not open ' + basename(path) + ': ' + String(error && error.message || error));
           });
         }
 
-        function persistFile() {
-          if (!filePath) return;
-          window.AirDeskKernel.writeText(filePath, body.value).then(function () {
-            saved.textContent = 'Saved';
-          }).catch(function () {
-            saved.textContent = 'Not saved';
-          });
-        }
-
-        function persistStore() {
-          persistLocal();
-          window.AirDeskKernel.writeText('opfs/notes.json', JSON.stringify(store)).then(function () {
-            saved.textContent = 'Saved';
-          }).catch(function () {
-            saved.textContent = 'Local only';
-          });
-        }
-
         function save() {
+          dirty = true;
           saved.textContent = 'Saving…';
           clearTimeout(saveTimer);
           if (filePath) {
-            saveTimer = setTimeout(persistFile, 280);
+            var targetPath = filePath;
+            var targetText = body.value;
+            saveTimer = setTimeout(function () {
+              saveTimer = 0;
+              dirty = false;
+              persistFileNow(targetPath, targetText);
+            }, 280);
             return;
           }
-          store[active] = { title: title.value, body: body.value };
+          var nowTs = Date.now();
+          store[active] = { title: title.value, body: body.value, updatedAt: nowTs };
+          date.textContent = formatTimestamp(nowTs);
           persistLocal();
-          saveTimer = setTimeout(persistStore, 280);
+          renderList();
+          saveTimer = setTimeout(function () {
+            saveTimer = 0;
+            dirty = false;
+            persistStoreNow();
+          }, 280);
         }
 
         function hydrate() {
@@ -1064,37 +1418,51 @@
                 if (!store[key]) store[key] = remote[key];
               });
             } catch (error) { /* ignore malformed workspace notes */ }
-            if (!filePath) load(active);
+            renderList();
+            if (!filePath && !dirty) load(active);
           }).catch(function () { /* notes stay local until OPFS is available */ });
         }
 
-        root.querySelectorAll('.note-row').forEach(function (row) {
-          row.addEventListener('click', function () { load(row.getAttribute('data-note')); });
+        itemsHost.addEventListener('click', function (event) {
+          var row = event.target.closest('.note-row');
+          if (!row) return;
+          load(row.getAttribute('data-note'));
         });
-        root.querySelector('.notes-head .icon-button').addEventListener('click', function () {
-          filePath = null;
-          active = 'new-' + Date.now();
-          title.value = 'New note';
-          body.value = '';
-          date.textContent = 'Just now';
-          saved.textContent = 'Draft';
-          selectRow(null);
-          title.focus();
-          title.select();
+        root.querySelector('[data-new-note]').addEventListener('click', createNote);
+        deleteBtn.addEventListener('click', function () {
+          if (filePath || isBuiltin(active)) return;
+          var removed = active;
+          clearTimeout(saveTimer);
+          saveTimer = 0;
+          dirty = false;
+          delete store[removed];
+          persistStoreNow();
+          var remaining = allNoteKeys();
+          load(remaining[0] || 'welcome');
+          api.notify('Note deleted');
         });
         root.addEventListener('airdesk-open-file', function (event) {
           if (event.detail) loadFile(event.detail);
         });
-        title.addEventListener('input', save);
+        root.addEventListener('airdesk-new-note', function () {
+          createNote();
+        });
+        title.addEventListener('input', function () {
+          if (title.readOnly) return;
+          save();
+        });
         body.addEventListener('input', save);
 
         if (options.path) {
           loadFile(options.path);
+        } else if (options.create) {
+          createNote();
+          hydrate();
         } else {
           load('welcome');
           hydrate();
         }
-        setTimeout(function () { body.focus(); }, 300);
+        setTimeout(function () { (options.create ? title : body).focus(); }, 300);
       }
     },
 
@@ -1113,7 +1481,7 @@
           '</header>' +
           '<div class="workbench-grid">' +
             '<section class="workbench-card workbench-runtime">' +
-              '<div class="workbench-card-head"><span>Runtime</span><span class="workbench-live"><span></span>LIVE</span></div>' +
+              '<div class="workbench-card-head"><span>Runtime</span><span class="workbench-live" data-workbench-live><span></span>CHECKING</span></div>' +
               '<div class="workbench-metrics">' +
                 '<div><span>Kernel</span><strong data-workbench-kernel>Wanix 0.4</strong></div>' +
                 '<div><span>Persistence</span><strong data-workbench-persistence>Checking…</strong></div>' +
@@ -1240,7 +1608,18 @@
           }
         });
 
-        kernel.ready.then(refresh).catch(function (cause) {
+        var liveBadge = root.querySelector('[data-workbench-live]');
+        kernel.ready.then(function () {
+          if (liveBadge) {
+            liveBadge.classList.remove('offline');
+            liveBadge.innerHTML = '<span></span>LIVE';
+          }
+          refresh();
+        }).catch(function (cause) {
+          if (liveBadge) {
+            liveBadge.classList.add('offline');
+            liveBadge.innerHTML = '<span></span>OFFLINE';
+          }
           count.textContent = 'Offline';
           files.innerHTML = '<div class="workbench-empty">Wanix kernel unavailable: ' + escapeHTML(String(cause && cause.message || cause)) + '</div>';
         });
@@ -1250,42 +1629,96 @@
     settings: {
       name: 'Settings',
       menu: 'System Settings',
-      width: 620,
-      height: 450,
-      minWidth: 460,
-      minHeight: 320,
+      width: 640,
+      height: 468,
+      minWidth: 480,
+      minHeight: 340,
       render: function () {
         return '<div class="settings-app">' +
-          '<aside class="settings-side">' +
-            '<div class="settings-user"><span class="avatar">R</span><span><strong>Remote</strong><small>Wanix workspace</small></span></div>' +
-            '<button class="settings-tab selected">Appearance</button>' +
-            '<button class="settings-tab">Desktop &amp; Dock</button>' +
-            '<button class="settings-tab">Keyboard</button>' +
-            '<button class="settings-tab">Privacy</button>' +
+          '<aside class="settings-side" role="tablist" aria-label="Settings sections">' +
+            '<div class="settings-user"><span class="avatar">A</span><span><strong>AirDesk</strong><small>Wanix workspace</small></span></div>' +
+            '<button type="button" class="settings-tab selected" role="tab" aria-selected="true" data-settings-tab="appearance">Appearance</button>' +
+            '<button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="dock">Desktop &amp; Dock</button>' +
+            '<button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="keyboard">Keyboard</button>' +
+            '<button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="privacy">Privacy &amp; Storage</button>' +
           '</aside>' +
           '<section class="settings-main">' +
-            '<h2>Appearance</h2>' +
-            '<div class="setting-card">' +
-              '<div class="setting-row"><div><strong>Theme</strong><span>Applies to the shell and running apps.</span></div>' +
-                '<div class="segmented" data-theme-group><button data-theme="dark">Dark</button><button data-theme="light">Light</button></div></div>' +
-              '<div class="setting-row"><div><strong>Wallpaper</strong><span>Choose a desktop backdrop.</span></div>' +
-                '<div class="wallpaper-options" data-wallpaper-group>' +
-                  '<button data-wallpaper="aurora" class="wall-option aurora" aria-label="Aurora"></button>' +
-                  '<button data-wallpaper="dune" class="wall-option dune" aria-label="Dune"></button>' +
-                  '<button data-wallpaper="graphite" class="wall-option graphite" aria-label="Graphite"></button>' +
-                '</div></div>' +
-              '<div class="setting-row"><div><strong>Reduce transparency</strong><span>Use solid menu bar and Dock surfaces.</span></div>' +
-                '<button class="switch" data-toggle="transparency" aria-pressed="false"><span></span></button></div>' +
-              '<div class="setting-row"><div><strong>Window animations</strong><span>Gentle scale and fade when opening apps.</span></div>' +
-                '<button class="switch is-on" data-toggle="animation" aria-pressed="true"><span></span></button></div>' +
+            '<div class="settings-panel" data-settings-panel="appearance">' +
+              '<h2>Appearance</h2>' +
+              '<div class="setting-card">' +
+                '<div class="setting-row"><div><strong>Theme</strong><span>Applies to the shell and running apps.</span></div>' +
+                  '<div class="segmented" data-theme-group><button type="button" data-theme="dark">Dark</button><button type="button" data-theme="light">Light</button></div></div>' +
+                '<div class="setting-row"><div><strong>Wallpaper</strong><span>Choose a desktop backdrop.</span></div>' +
+                  '<div class="wallpaper-options" data-wallpaper-group>' +
+                    '<button type="button" data-wallpaper="aurora" class="wall-option aurora" aria-label="Aurora"></button>' +
+                    '<button type="button" data-wallpaper="dune" class="wall-option dune" aria-label="Dune"></button>' +
+                    '<button type="button" data-wallpaper="graphite" class="wall-option graphite" aria-label="Graphite"></button>' +
+                  '</div></div>' +
+                '<div class="setting-row"><div><strong>Reduce transparency</strong><span>Use solid menu bar and Dock surfaces.</span></div>' +
+                  '<button type="button" class="switch" data-toggle="transparency" aria-label="Reduce transparency" aria-pressed="false"><span></span></button></div>' +
+                '<div class="setting-row"><div><strong>Window animations</strong><span>Gentle scale and fade when opening apps.</span></div>' +
+                  '<button type="button" class="switch is-on" data-toggle="animation" aria-label="Window animations" aria-pressed="true"><span></span></button></div>' +
+              '</div>' +
+              '<div class="settings-note">' + appIcon('welcome', 'tiny') + '<div><strong>AirDesk 1.0</strong><span>Bundled Wanix desktop shell · bridge v1<br>Preferences are saved to this runtime.</span></div></div>' +
             '</div>' +
-            '<div class="settings-note">' + appIcon('welcome', 'tiny') + '<div><strong>AirDesk 1.0</strong><span>Bundled Wanix desktop shell · bridge v1<br>Changes stay on this runtime.</span></div></div>' +
+            '<div class="settings-panel" data-settings-panel="dock" hidden>' +
+              '<h2>Desktop &amp; Dock</h2>' +
+              '<div class="setting-card">' +
+                '<div class="setting-row"><div><strong>Show Dock</strong><span>Keep the application launcher pinned at the bottom edge.</span></div>' +
+                  '<button type="button" class="switch is-on" data-toggle="dock" aria-label="Show Dock" aria-pressed="true"><span></span></button></div>' +
+                '<div class="setting-row"><div><strong>Window arrangement</strong><span>Arrange all open windows immediately.</span></div>' +
+                  '<div class="segmented">' +
+                    '<button type="button" data-layout-action="bsp">Grid</button>' +
+                    '<button type="button" data-layout-action="ribbon">Ribbon</button>' +
+                    '<button type="button" data-layout-action="cascade">Cascade</button>' +
+                  '</div></div>' +
+                '<div class="setting-row"><div><strong>Air Cursor gestures</strong><span>Review touchpad move, drag, scroll, and right-click gestures.</span></div>' +
+                  '<button type="button" class="setting-btn" data-show-gestures>Show Guide</button></div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="settings-panel" data-settings-panel="keyboard" hidden>' +
+              '<h2>Keyboard &amp; Terminal</h2>' +
+              '<div class="setting-card">' +
+                '<div class="setting-row"><div><strong>Terminal renderer</strong><span>Switch between Ghostty-based WTerm and the legacy terminal.</span></div>' +
+                  '<div class="segmented" data-terminal-group><button type="button" data-terminal-engine="wterm">WTerm</button><button type="button" data-terminal-engine="legacy">Legacy</button></div></div>' +
+              '</div>' +
+              '<div class="setting-card settings-shortcuts">' +
+                '<div class="setting-row"><div><strong>Spotlight Search</strong><span>Open apps, files, and layout commands.</span></div><kbd>⌘K</kbd></div>' +
+                '<div class="setting-row"><div><strong>Cycle Open Windows</strong><span>Switch focus across open windows.</span></div><kbd>⌘`</kbd></div>' +
+                '<div class="setting-row"><div><strong>System Settings</strong><span>Open appearance and shell controls.</span></div><kbd>⌘,</kbd></div>' +
+                '<div class="setting-row"><div><strong>Close / Minimize Window</strong><span>Applies to the active window outside Terminal.</span></div><span><kbd>⌘W</kbd> <kbd>⌘M</kbd></span></div>' +
+                '<div class="setting-row"><div><strong>Dismiss Overlay</strong><span>Close Spotlight, menus, or the Gesture Guide.</span></div><kbd>Esc</kbd></div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="settings-panel" data-settings-panel="privacy" hidden>' +
+              '<h2>Privacy &amp; Storage</h2>' +
+              '<div class="setting-card">' +
+                '<div class="setting-row"><div><strong>Workspace persistence</strong><span data-settings-persistence>Checking local storage…</span></div>' +
+                  '<button type="button" class="setting-btn" data-snapshot-now>Save Snapshot</button></div>' +
+                '<div class="setting-row"><div><strong>Shell preferences</strong><span>Restore default dark theme, Aurora wallpaper, and motion settings.</span></div>' +
+                  '<button type="button" class="setting-btn" data-reset-prefs>Reset Defaults</button></div>' +
+              '</div>' +
+              '<div class="settings-note">' + appIcon('finder', 'tiny') + '<div><strong>Local-first sandbox</strong><span>Files and notes stay inside this browser origin&apos;s Wanix workspace. No external network calls are made by the desktop shell.</span></div></div>' +
+            '</div>' +
           '</section>' +
         '</div>';
       },
       mount: function (root, api) {
         var themeButtons = root.querySelectorAll('[data-theme]');
         var wallpaperButtons = root.querySelectorAll('[data-wallpaper]');
+        var terminalButtons = root.querySelectorAll('[data-terminal-engine]');
+        var persistenceLabel = root.querySelector('[data-settings-persistence]');
+        var persistenceNames = {
+          opfs: 'Origin Private File System (OPFS)',
+          indexeddb: 'IndexedDB workspace snapshot',
+          localstorage: 'localStorage workspace snapshot',
+          ram: 'In-memory session (not persisted across reload)'
+        };
+
+        function currentTerminalEngine() {
+          try { return localStorage.getItem('airdesk.terminal') === 'legacy' ? 'legacy' : 'wterm'; } catch (error) { return 'wterm'; }
+        }
+
         function sync() {
           themeButtons.forEach(function (button) {
             button.classList.toggle('selected', button.getAttribute('data-theme') === api.getAppearance());
@@ -1294,11 +1727,25 @@
           wallpaperButtons.forEach(function (button) {
             button.classList.toggle('selected', button.getAttribute('data-wallpaper') === wallpaper);
           });
+          var termEngine = currentTerminalEngine();
+          terminalButtons.forEach(function (button) {
+            button.classList.toggle('selected', button.getAttribute('data-terminal-engine') === termEngine);
+          });
           root.querySelectorAll('.switch').forEach(function (button) {
             var key = button.getAttribute('data-toggle');
-            button.classList.toggle('is-on', document.body.classList.contains('reduce-transparency') ? key === 'transparency' : key === 'animation');
+            var on = false;
+            if (key === 'transparency') on = document.body.classList.contains('reduce-transparency');
+            else if (key === 'animation') on = !document.body.classList.contains('no-motion');
+            else if (key === 'dock') on = api.isDockHidden ? !api.isDockHidden() : !document.body.classList.contains('dock-hidden');
+            button.classList.toggle('is-on', on);
+            button.setAttribute('aria-pressed', String(on));
           });
+          if (persistenceLabel && window.AirDeskKernel && typeof window.AirDeskKernel.persistence === 'function') {
+            var mode = window.AirDeskKernel.persistence();
+            persistenceLabel.textContent = persistenceNames[mode] || 'Local workspace';
+          }
         }
+
         themeButtons.forEach(function (button) {
           button.addEventListener('click', function () {
             api.setAppearance(button.getAttribute('data-theme'));
@@ -1311,26 +1758,87 @@
             sync();
           });
         });
+        terminalButtons.forEach(function (button) {
+          button.addEventListener('click', function () {
+            var mode = button.getAttribute('data-terminal-engine');
+            try { localStorage.setItem('airdesk.terminal', mode); } catch (error) { /* storage unavailable */ }
+            sync();
+            if (window.AirDeskDesktop && typeof window.AirDeskDesktop.reopenApp === 'function') {
+              window.AirDeskDesktop.reopenApp('terminal');
+            }
+            api.notify('Terminal renderer: ' + (mode === 'legacy' ? 'Legacy' : 'WTerm'));
+          });
+        });
         root.querySelectorAll('.switch').forEach(function (button) {
           button.addEventListener('click', function () {
             var key = button.getAttribute('data-toggle');
             if (key === 'transparency') {
-              var on = !document.body.classList.contains('reduce-transparency');
-              document.body.classList.toggle('reduce-transparency', on);
-              api.notify(on ? 'Transparency reduced' : 'Transparency restored');
-            } else {
-              var animate = !document.body.classList.contains('no-motion');
-              document.body.classList.toggle('no-motion', animate);
-              api.notify(animate ? 'Window animations off' : 'Window animations on');
+              var reduced = !document.body.classList.contains('reduce-transparency');
+              document.body.classList.toggle('reduce-transparency', reduced);
+              if (api.savePreference) api.savePreference('reduce-transparency', String(reduced));
+              api.notify(reduced ? 'Transparency reduced' : 'Transparency restored');
+            } else if (key === 'animation') {
+              var noMotion = !document.body.classList.contains('no-motion');
+              document.body.classList.toggle('no-motion', noMotion);
+              if (api.savePreference) api.savePreference('no-motion', String(noMotion));
+              api.notify(noMotion ? 'Window animations off' : 'Window animations on');
+            } else if (key === 'dock') {
+              if (api.toggleDock) api.toggleDock();
+              else document.body.classList.toggle('dock-hidden');
             }
             sync();
           });
         });
-        root.querySelectorAll('.settings-tab').forEach(function (tab) {
+        root.querySelectorAll('[data-layout-action]').forEach(function (button) {
+          button.addEventListener('click', function () {
+            var action = button.getAttribute('data-layout-action');
+            if (action === 'cascade' && api.cascadeWindows) api.cascadeWindows();
+            else if (api.tileWindows) api.tileWindows(action);
+          });
+        });
+        var gesturesBtn = root.querySelector('[data-show-gestures]');
+        if (gesturesBtn) {
+          gesturesBtn.addEventListener('click', function () {
+            if (api.showGestures) api.showGestures();
+          });
+        }
+        var snapshotBtn = root.querySelector('[data-snapshot-now]');
+        if (snapshotBtn) {
+          snapshotBtn.addEventListener('click', function () {
+            if (window.AirDeskKernel && typeof window.AirDeskKernel.snapshot === 'function') {
+              snapshotBtn.disabled = true;
+              Promise.resolve(window.AirDeskKernel.snapshot()).then(function () {
+                api.notify('Workspace snapshot saved');
+                sync();
+              }).catch(function () {
+                api.notify('Could not save workspace snapshot');
+              }).then(function () {
+                snapshotBtn.disabled = false;
+              });
+            } else {
+              api.notify('Workspace snapshot is managed automatically');
+            }
+          });
+        }
+        var resetBtn = root.querySelector('[data-reset-prefs]');
+        if (resetBtn) {
+          resetBtn.addEventListener('click', function () {
+            if (api.resetPreferences) api.resetPreferences();
+            sync();
+          });
+        }
+        root.querySelectorAll('[data-settings-tab]').forEach(function (tab) {
           tab.addEventListener('click', function () {
-            root.querySelectorAll('.settings-tab').forEach(function (item) { item.classList.remove('selected'); });
-            tab.classList.add('selected');
-            if (!tab.textContent.includes('Appearance')) api.notify('This panel is part of the demo shell');
+            var target = tab.getAttribute('data-settings-tab');
+            root.querySelectorAll('[data-settings-tab]').forEach(function (item) {
+              var active = item === tab;
+              item.classList.toggle('selected', active);
+              item.setAttribute('aria-selected', String(active));
+            });
+            root.querySelectorAll('[data-settings-panel]').forEach(function (panel) {
+              panel.hidden = panel.getAttribute('data-settings-panel') !== target;
+            });
+            sync();
           });
         });
         sync();
@@ -1350,19 +1858,25 @@
           '<div class="welcome-mark">' + appIcon('welcome', 'hero') + '</div>' +
           '<h1>AirDesk</h1>' +
           '<p class="welcome-sub">A Wanix desktop, controlled from the couch.</p>' +
-          '<div class="welcome-pills"><span class="pill live"><span class="pulse"></span>Desktop ready</span><span class="pill">Input bridge v1</span><span class="pill">Wanix 0.4</span></div>' +
+          '<p class="welcome-meta"><span>Desktop ready</span><span aria-hidden="true">·</span><span>Input bridge v1</span><span aria-hidden="true">·</span><span>Wanix 0.4</span></p>' +
           '<div class="welcome-cards">' +
-            '<button class="welcome-card" data-open-app="terminal"><span class="card-icon">' + appIcon('terminal', 'tiny') + '</span><strong>Terminal</strong><span>Run a command in the live shell.</span><span class="card-link">Open Terminal ' + icons.chevron + '</span></button>' +
-            '<button class="welcome-card" data-open-app="notes"><span class="card-icon">' + appIcon('notes', 'tiny') + '</span><strong>Notes</strong><span>Type from your ' + ((window.AD && window.AD.device) || 'device') + ' keyboard.</span><span class="card-link">Open Notes ' + icons.chevron + '</span></button>' +
-            '<button class="welcome-card" data-open-app="finder"><span class="card-icon">' + appIcon('finder', 'tiny') + '</span><strong>Finder</strong><span>Browse the bundled workspace.</span><span class="card-link">Open Finder ' + icons.chevron + '</span></button>' +
+            '<button type="button" class="welcome-card" data-open-app="terminal"><span class="card-icon">' + appIcon('terminal', 'tiny') + '</span><strong>Terminal</strong><span>Run a command in the live shell.</span><span class="card-link">Open Terminal ' + icons.chevron + '</span></button>' +
+            '<button type="button" class="welcome-card" data-open-app="notes"><span class="card-icon">' + appIcon('notes', 'tiny') + '</span><strong>Notes</strong><span>Type from your ' + ((window.AD && window.AD.device) || 'device') + ' keyboard.</span><span class="card-link">Open Notes ' + icons.chevron + '</span></button>' +
+            '<button type="button" class="welcome-card" data-open-app="finder"><span class="card-icon">' + appIcon('finder', 'tiny') + '</span><strong>Finder</strong><span>Browse the bundled workspace.</span><span class="card-link">Open Finder ' + icons.chevron + '</span></button>' +
           '</div>' +
-          '<div class="welcome-foot"><span>Swipe to move · Tap to click · Long press to drag</span><button data-open-app="settings">Settings</button></div>' +
+          '<div class="welcome-foot"><span>Swipe to move · Tap to click · Long press to drag</span><div class="welcome-foot-actions"><button type="button" data-show-gestures>Gesture Guide</button><button type="button" data-open-app="settings">Settings</button></div></div>' +
         '</div>';
       },
       mount: function (root, api) {
         root.querySelectorAll('[data-open-app]').forEach(function (button) {
           button.addEventListener('click', function () { api.openApp(button.getAttribute('data-open-app')); });
         });
+        var guideBtn = root.querySelector('[data-show-gestures]');
+        if (guideBtn) {
+          guideBtn.addEventListener('click', function () {
+            if (api.showGestures) api.showGestures();
+          });
+        }
       }
     },
 

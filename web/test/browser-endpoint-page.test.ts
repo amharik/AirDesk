@@ -530,4 +530,149 @@ describe('browser endpoint presentation page', () => {
     const badge = dom.window.document.getElementById('endpoint-surface-state') as HTMLElement;
     expect(badge.textContent).not.toContain('skipped');
   });
+
+  it('reports the actual most recent frame interval rather than the maximum', async () => {
+    let clockMs = 1_000;
+    const dom = new JSDOM(PAGE_HTML, { url: PAGE_URL, pretendToBeVisual: true });
+    const transport = new FakeTransport();
+    const controller = startEndpointPage(dom.window as unknown as Window, transport, {
+      now: () => clockMs,
+      surfacePollMs: 10
+    });
+    openPages.push(controller);
+    await settle();
+
+    transport.latest().emitMessage({
+      type: 'display.registered',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1'
+    });
+    await settle();
+
+    const emitFrame = (revision: number): void => {
+      transport.latest().emitMessage({
+        type: 'display.surface',
+        workspaceId: 'workspace-alpha',
+        displaySessionId: 'display-1',
+        generation: 0,
+        revision,
+        width: 2,
+        height: 1,
+        mimeType: 'image/jpeg',
+        data: 'AQID'
+      });
+    };
+
+    emitFrame(1);
+    clockMs += 2_400;
+    emitFrame(2);
+    clockMs += 200;
+    emitFrame(3);
+    await settle();
+
+    expect(controller.surfacePacing()).toEqual({
+      skippedFrames: 0,
+      medianIntervalMs: 1_300,
+      lastIntervalMs: 200
+    });
+  });
+
+  it('shows fullscreen toggle once a live surface is rendered and calls requestFullscreen', async () => {
+    const dom = new JSDOM(PAGE_HTML, { url: PAGE_URL, pretendToBeVisual: true });
+    const transport = new FakeTransport();
+    const surface = dom.window.document.getElementById('endpoint-surface') as HTMLImageElement;
+    let requested = 0;
+    Object.defineProperty(surface, 'requestFullscreen', {
+      configurable: true,
+      value: () => {
+        requested += 1;
+        return Promise.resolve();
+      }
+    });
+    const controller = startEndpointPage(dom.window as unknown as Window, transport);
+    openPages.push(controller);
+    await settle();
+
+    const fullscreenButton = dom.window.document.getElementById(
+      'endpoint-fullscreen'
+    ) as HTMLButtonElement;
+    expect(fullscreenButton.hidden).toBe(true);
+
+    transport.latest().emitMessage({
+      type: 'display.registered',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1'
+    });
+    transport.latest().emitMessage({
+      type: 'display.surface',
+      workspaceId: 'workspace-alpha',
+      displaySessionId: 'display-1',
+      generation: 0,
+      revision: 1,
+      width: 2,
+      height: 1,
+      mimeType: 'image/jpeg',
+      data: 'AQID'
+    });
+    await settle();
+
+    expect(fullscreenButton.hidden).toBe(false);
+    fullscreenButton.click();
+    expect(requested).toBe(1);
+  });
+
+  it('recreates the pairing session after a failed attempt so users can retry without reloading', async () => {
+    const pairingUrl = `${PAGE_URL}&pairing=1`;
+    const dom = new JSDOM(PAGE_HTML, { url: pairingUrl, pretendToBeVisual: true });
+    const transport = new FakeTransport();
+    let createdSessions = 0;
+    const controller = startEndpointPage(dom.window as unknown as Window, transport, {
+      pairingRelaySocketFactory: () => ({
+        readyState: 1,
+        send() {},
+        close() {},
+        addEventListener() {},
+        removeEventListener() {}
+      }),
+      pairingJoinSessionFactory: () => {
+        createdSessions += 1;
+        const attempt = createdSessions;
+        return {
+          state: 'idle',
+          async joinResponder() {
+            if (attempt === 1) throw new Error('expired pairing code');
+            return new TextEncoder().encode('ok');
+          },
+          async receive() {
+            return [];
+          },
+          confirmShortAuthenticationString() {}
+        };
+      }
+    });
+    openPages.push(controller);
+    await settle();
+
+    const document = dom.window.document;
+    const codeInput = document.getElementById('pairing-code') as HTMLTextAreaElement;
+    const joinButton = document.getElementById('pairing-join') as HTMLButtonElement;
+    const resetButton = document.getElementById('pairing-reset') as HTMLButtonElement;
+    const errorEl = document.getElementById('pairing-error') as HTMLElement;
+
+    codeInput.value = 'BAD-CODE';
+    joinButton.click();
+    await settle();
+
+    expect(createdSessions).toBe(1);
+    expect(errorEl.textContent).toContain('expired pairing code');
+    expect(resetButton.hidden).toBe(false);
+    expect(joinButton.disabled).toBe(false);
+
+    codeInput.value = 'GOOD-CODE';
+    joinButton.click();
+    await settle();
+
+    expect(createdSessions).toBe(2);
+    expect(errorEl.textContent).toBe('');
+  });
 });

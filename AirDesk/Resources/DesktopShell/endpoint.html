@@ -21,13 +21,15 @@
       --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
     * { box-sizing: border-box; }
-    html, body { height: 100%; }
+    html, body { min-height: 100%; }
     body {
       margin: 0;
+      min-height: 100vh;
       display: grid;
       place-items: center;
       padding: 32px;
-      overflow: hidden;
+      overflow-x: hidden;
+      overflow-y: auto;
       background: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
@@ -136,6 +138,7 @@
       color: var(--muted);
       font-family: var(--mono);
       font-size: 11px;
+      font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
     .surface-state[data-stale="true"] {
@@ -166,6 +169,7 @@
       color: var(--text);
       font-family: var(--mono);
       font-size: 12px;
+      font-variant-numeric: tabular-nums;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
@@ -174,6 +178,13 @@
       align-items: center;
       justify-content: space-between;
       gap: 18px;
+      flex-wrap: wrap;
+    }
+    .footer-actions,
+    .pairing-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
       flex-wrap: wrap;
     }
     .note {
@@ -195,8 +206,21 @@
       cursor: pointer;
       transition: opacity 140ms ease, background 140ms ease;
     }
+    button.secondary {
+      border-color: var(--line);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+    }
+    button.secondary:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); }
     button:hover:not(:disabled) { background: rgba(127, 216, 200, 0.18); }
     button:disabled { cursor: default; opacity: 0.38; }
+    button[hidden] { display: none; }
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
     #endpoint-pairing {
       margin: 0 0 28px;
       padding: 22px;
@@ -241,6 +265,7 @@
     #pairing-sas-value {
       font-family: var(--mono);
       font-size: 22px;
+      font-variant-numeric: tabular-nums;
       letter-spacing: 0.24em;
       color: var(--accent);
     }
@@ -252,6 +277,9 @@
       header { flex-direction: column; gap: 18px; }
       dl { grid-template-columns: 1fr; gap: 6px 0; }
       dd { white-space: normal; word-break: break-word; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      button { transition: none; }
     }
   </style>
 </head>
@@ -296,7 +324,10 @@
         <label for="pairing-pin">PIN (if the host shows one)</label>
         <input id="pairing-pin" autocomplete="off">
       </div>
-      <button type="button" id="pairing-join">Join pairing</button>
+      <div class="pairing-actions">
+        <button type="button" id="pairing-join">Join pairing</button>
+        <button type="button" id="pairing-reset" class="secondary" hidden>Start over</button>
+      </div>
       <p class="error" id="pairing-error" role="alert"></p>
       <div id="pairing-sas" hidden>
         <p>Verification code: <strong id="pairing-sas-value"></strong></p>
@@ -313,7 +344,10 @@
       <span class="note">
         This page is a view-only presentation endpoint. It cannot write workspace state.
       </span>
-      <button type="button" id="endpoint-reconnect">Reconnect</button>
+      <div class="footer-actions">
+        <button type="button" id="endpoint-fullscreen" class="secondary" hidden>Fullscreen</button>
+        <button type="button" id="endpoint-reconnect">Reconnect</button>
+      </div>
     </footer>
   </main>
   <script src="endpoint.js"></script>

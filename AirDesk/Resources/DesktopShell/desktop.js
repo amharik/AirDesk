@@ -137,11 +137,21 @@
       '</div>';
     document.body.appendChild(overlay);
     if (!force) savePreference('gesture-tutorial', 'seen');
-    overlay.querySelector('.gesture-dismiss').addEventListener('click', function () {
+    function dismissTutorial() {
+      if (!overlay.isConnected) return;
       overlay.remove();
       savePreference('gesture-tutorial', 'done');
       debugLog('desktop.gestureTutorial=dismissed');
+      if (state.focused) focusWindow(state.focused);
+    }
+    var dismissButton = overlay.querySelector('.gesture-dismiss');
+    dismissButton.addEventListener('click', dismissTutorial);
+    overlay.addEventListener('click', function (event) {
+      if (event.target === overlay) dismissTutorial();
     });
+    setTimeout(function () {
+      if (overlay.isConnected && typeof dismissButton.focus === 'function') dismissButton.focus();
+    }, 20);
     debugLog('desktop.gestureTutorial=shown');
   }
 
@@ -219,13 +229,87 @@
   function updateDock() {
     $$('.dock-item[data-app]', dock).forEach(function (item) {
       var id = item.getAttribute('data-app');
-      var running = state.windows.some(function (entry) { return entry.id === id && !entry.minimized; });
-      item.classList.toggle('running', running);
+      var entry = state.windows.find(function (w) { return w.id === id; });
+      item.classList.toggle('running', !!entry && !entry.minimized);
+      item.classList.toggle('minimized-app', !!entry && entry.minimized);
+      item.classList.toggle('active-app', !!entry && state.focused === entry && !entry.minimized);
     });
   }
 
-  function climbDock() {
-    /* Keeps the dock above windows; nothing else to do yet. */
+  function tileWindows(mode) {
+    var visible = state.windows.filter(function (entry) { return !entry.minimized; });
+    if (!visible.length) {
+      notify('No open windows to tile');
+      return;
+    }
+    if (winboxManager && typeof winboxManager.tile === 'function') {
+      visible.forEach(function (entry) {
+        if (entry.maximized && entry.managerHandle) entry.managerHandle.restore();
+      });
+      winboxManager.setViewportInsets(winboxInsets());
+      winboxManager.tile(mode === 'ribbon' ? 'ribbon' : 'bsp', { gap: 10 });
+      notify(mode === 'ribbon' ? 'Windows arranged in Ribbon layout' : 'Windows tiled in Grid layout');
+      AD.state('window.tile.' + (mode || 'bsp'));
+      requestAnimationFrame(function () { window.dispatchEvent(new Event('resize')); });
+      return;
+    }
+    var insets = winboxInsets();
+    var areaW = Math.max(360, window.innerWidth - 24);
+    var areaH = Math.max(260, window.innerHeight - insets.top - insets.bottom - 8);
+    var gap = 10;
+    var cols = Math.ceil(Math.sqrt(visible.length));
+    var rows = Math.ceil(visible.length / cols);
+    var cellW = Math.floor((areaW - gap * (cols - 1)) / cols);
+    var cellH = Math.floor((areaH - gap * (rows - 1)) / rows);
+    visible.forEach(function (entry, index) {
+      entry.maximized = false;
+      entry.el.classList.remove('maximized');
+      var col = index % cols;
+      var row = Math.floor(index / cols);
+      entry.el.style.left = (12 + col * (cellW + gap)) + 'px';
+      entry.el.style.top = (insets.top + row * (cellH + gap)) + 'px';
+      entry.el.style.width = cellW + 'px';
+      entry.el.style.height = cellH + 'px';
+    });
+    notify('Windows tiled');
+  }
+
+  function cascadeWindows() {
+    var visible = state.windows.filter(function (entry) { return !entry.minimized; });
+    if (!visible.length) {
+      notify('No open windows to arrange');
+      return;
+    }
+    var insets = winboxInsets();
+    var step = 28;
+    visible.forEach(function (entry, index) {
+      var rect = rectFor(entry.id);
+      var x = clamp(32 + index * step, 12, Math.max(12, window.innerWidth - rect.width - 12));
+      var y = clamp(insets.top + 12 + index * step, insets.top, Math.max(insets.top, window.innerHeight - insets.bottom - rect.height));
+      if (entry.managerHandle) {
+        if (entry.maximized) entry.managerHandle.restore();
+        entry.managerHandle.setBounds({ x: x, y: y, width: rect.width, height: rect.height });
+      } else {
+        entry.maximized = false;
+        entry.el.classList.remove('maximized');
+        entry.el.style.left = x + 'px';
+        entry.el.style.top = y + 'px';
+        entry.el.style.width = rect.width + 'px';
+        entry.el.style.height = rect.height + 'px';
+      }
+      focusWindow(entry);
+    });
+    notify('Windows cascaded');
+  }
+
+  function cycleFocusedWindow(reverse) {
+    var open = state.windows.filter(function (entry) { return !entry.minimized; });
+    if (open.length < 2) return;
+    var index = open.indexOf(state.focused);
+    var nextIndex = reverse
+      ? (index <= 0 ? open.length - 1 : index - 1)
+      : (index + 1) % open.length;
+    focusWindow(open[nextIndex]);
   }
 
   function dockMarkup() {
@@ -314,8 +398,11 @@
     if (!app) return null;
     var existing = state.windows.find(function (entry) { return entry.id === id; });
     if (existing) {
+      var eventTarget = existing.body || existing.el;
       if (options && options.path) {
-        existing.el.dispatchEvent(new CustomEvent('airdesk-open-file', { detail: options.path }));
+        eventTarget.dispatchEvent(new CustomEvent('airdesk-open-file', { detail: options.path }));
+      } else if (options && options.create) {
+        eventTarget.dispatchEvent(new CustomEvent('airdesk-new-note'));
       }
       if (existing.minimized) {
         existing.minimized = false;
@@ -403,7 +490,23 @@
       getAppearance: function () { return appearance; },
       setAppearance: function (value) { setAppearance(value, true); },
       setWallpaper: setWallpaper,
-      minimize: function () { minimizeWindow(win); }
+      minimize: function () { minimizeWindow(win); },
+      toggleDock: toggleDock,
+      isDockHidden: function () { return document.body.classList.contains('dock-hidden'); },
+      tileWindows: tileWindows,
+      cascadeWindows: cascadeWindows,
+      showGestures: function () { showGestureTutorial(true); },
+      loadPreference: loadPreference,
+      savePreference: savePreference,
+      resetPreferences: function () {
+        ['appearance', 'wallpaper', 'reduce-transparency', 'no-motion', 'gesture-tutorial', 'terminal', 'window-manager'].forEach(function (k) {
+          try { localStorage.removeItem('airdesk.' + k); } catch (error) { /* ignore */ }
+        });
+        document.body.classList.remove('reduce-transparency', 'no-motion', 'dock-hidden');
+        setAppearance('dark', false);
+        setWallpaper('aurora');
+        notify('Desktop preferences reset to defaults');
+      }
     };
     if (typeof app.mount === 'function') {
       try { app.mount(body, api, win.options); } catch (error) { console.error(error); notify('Could not mount ' + app.name); }
@@ -579,16 +682,38 @@
         setWallpaper(order[(order.indexOf(wallpaper) + 1) % order.length]);
         break;
       }
+      case 'workbench': openApp('workbench'); break;
+      case 'tile-bsp': tileWindows('bsp'); break;
+      case 'tile-ribbon': tileWindows('ribbon'); break;
+      case 'cascade-windows': cascadeWindows(); break;
+      case 'cycle-window': cycleFocusedWindow(false); break;
       case 'wifi': notify('Wanix local bridge · connected'); break;
-      case 'battery': notify('Simulator battery · 82%'); break;
+      case 'battery': notify('Display status · Direct session'); break;
       case 'calendar': notify(clock.textContent); break;
       case 'control': openApp('settings'); break;
-      case 'bring-front': if (state.focused) focusWindow(state.focused); break;
+      case 'bring-front': {
+        state.windows.forEach(function (entry) {
+          if (entry.minimized) {
+            entry.minimized = false;
+            entry.el.classList.remove('minimized');
+            if (entry.managerHandle) entry.managerHandle.restore();
+          }
+        });
+        updateDock();
+        if (state.focused) focusWindow(state.focused);
+        else if (state.windows.length) focusWindow(state.windows[state.windows.length - 1]);
+        break;
+      }
       case 'hide-window': minimizeWindow(state.focused); break;
       case 'quit':
         if (state.focused) { var id = state.focused.id; state.windows.filter(function (e) { return e.id === id; }).forEach(closeWindow); }
         break;
-      default: break;
+      default:
+        if (action && action.indexOf('focus-window:') === 0) {
+          var targetId = action.slice('focus-window:'.length);
+          openApp(targetId);
+        }
+        break;
     }
   }
 
@@ -597,13 +722,12 @@
       case 'apple':
         return [
           { label: 'About AirDesk', action: 'about' },
-          { label: 'System Settings…', action: 'settings' },
+          { label: 'System Settings…', action: 'settings', shortcut: '⌘,' },
           { separator: true },
-          { label: 'Spotlight…', action: 'spotlight', shortcut: '⌘Space' },
+          { label: 'Spotlight…', action: 'spotlight', shortcut: '⌘K' },
           { label: 'Show / Hide Dock', action: 'toggle-dock' },
           { separator: true },
-          { label: 'Restart Desktop', action: 'restart' },
-          { label: 'Shut Down…', action: 'shut-down' }
+          { label: 'Restart Desktop', action: 'restart' }
         ];
       case 'app': {
         var nameValue = activeAppLabel.textContent || 'Finder';
@@ -621,8 +745,9 @@
           { label: 'New Terminal Window', action: 'terminal', shortcut: '⌘T' },
           { label: 'New Note', action: 'notes', shortcut: '⌘N' },
           { label: 'Open Finder', action: 'finder' },
+          { label: 'Open Workbench', action: 'workbench' },
           { separator: true },
-          { label: 'Close Window', action: 'close-window', shortcut: '⌘W' }
+          { label: 'Close Window', action: 'close-window', shortcut: '⌘W', disabled: !state.focused }
         ];
       case 'edit':
         return [
@@ -640,15 +765,31 @@
           { label: appearance === 'dark' ? 'Use Light Appearance' : 'Use Dark Appearance', action: 'toggle-appearance' },
           { label: 'Next Wallpaper', action: 'cycle-wallpaper' },
           { separator: true },
-          { label: 'Enter Full Screen', action: 'zoom-window', shortcut: '⌃⌘F' }
+          { label: 'Enter Full Screen', action: 'zoom-window', shortcut: '⌃⌘F', disabled: !state.focused }
         ];
-      case 'window':
-        return [
-          { label: 'Minimize', action: 'minimize-window', shortcut: '⌘M' },
-          { label: 'Zoom', action: 'zoom-window' },
+      case 'window': {
+        var items = [
+          { label: 'Minimize', action: 'minimize-window', shortcut: '⌘M', disabled: !state.focused },
+          { label: 'Zoom', action: 'zoom-window', disabled: !state.focused },
           { separator: true },
-          { label: 'Bring All to Front', action: 'bring-front' }
+          { label: 'Tile Windows (Grid)', action: 'tile-bsp', disabled: !state.windows.length },
+          { label: 'Tile Windows (Ribbon)', action: 'tile-ribbon', disabled: !state.windows.length },
+          { label: 'Cascade Windows', action: 'cascade-windows', disabled: !state.windows.length },
+          { separator: true },
+          { label: 'Bring All to Front', action: 'bring-front', disabled: !state.windows.length }
         ];
+        if (state.windows.length) {
+          items.push({ separator: true });
+          state.windows.forEach(function (entry) {
+            var prefix = entry.minimized ? '◇ ' : (state.focused === entry ? '✓ ' : '   ');
+            items.push({
+              label: prefix + entry.app.name + (entry.minimized ? ' (Minimized)' : ''),
+              action: 'focus-window:' + entry.id
+            });
+          });
+        }
+        return items;
+      }
       case 'help':
         return [
           { label: 'AirDesk Help', action: 'help' },
@@ -657,26 +798,38 @@
           { separator: true },
           { label: 'Session Diagnostics', action: 'diagnostics' }
         ];
-      case 'wanix':
+      case 'wanix': {
+        var isOffline = $('#wanix-status') && $('#wanix-status').classList.contains('offline');
+        var persistMode = window.AirDeskKernel && window.AirDeskKernel.persistence ? window.AirDeskKernel.persistence() : 'local';
         return [
-          { label: 'Runtime · bundled shell', action: 'terminal', disabled: true },
-          { label: 'Bridge · protocol v1', action: 'terminal', disabled: true },
+          { label: 'Runtime · ' + (isOffline ? 'offline' : 'Wanix (' + persistMode + ')'), action: 'workbench', disabled: true },
+          { label: 'Bridge · protocol v1', action: 'workbench', disabled: true },
           { separator: true },
+          { label: 'Open Workbench', action: 'workbench' },
           { label: 'Open Terminal', action: 'terminal' },
-          { label: 'Session Diagnostics', action: 'diagnostics' }
+          { label: isOffline ? 'Retry Kernel' : 'Session Diagnostics', action: isOffline ? 'restart' : 'diagnostics' }
         ];
+      }
       case 'control':
         return [
-          { label: 'Wanix bridge · connected', action: 'wifi' },
           { label: 'Appearance · ' + (appearance === 'dark' ? 'Dark' : 'Light'), action: 'toggle-appearance' },
-          { label: 'Wi-Fi · AirDesk direct', action: 'wifi' },
+          { label: 'Wallpaper · ' + wallpaper.charAt(0).toUpperCase() + wallpaper.slice(1), action: 'cycle-wallpaper' },
+          { label: 'Tile Windows (Grid)', action: 'tile-bsp' },
           { separator: true },
           { label: 'Open System Settings', action: 'settings' }
         ];
       case 'battery':
-        return [{ label: 'Battery · 82%', action: 'battery', disabled: true }, { label: 'This is a simulated display', action: 'battery', disabled: true }];
+        return [
+          { label: 'Display · Local session', action: 'battery', disabled: true },
+          { label: 'Open System Settings', action: 'settings' }
+        ];
       case 'clock':
-        return [{ label: clock.textContent, action: 'calendar' }, { separator: true }, { label: 'Open Calendar', action: 'calendar' }, { label: 'Show Welcome', action: 'about' }];
+        return [
+          { label: clock.textContent, action: 'calendar', disabled: true },
+          { separator: true },
+          { label: 'Show Welcome', action: 'about' },
+          { label: 'Open Workbench', action: 'workbench' }
+        ];
       default:
         return [];
     }
@@ -721,36 +874,41 @@
 
   function showContextMenu(x, y, target) {
     var items;
+    contextMenu.removeAttribute('data-target-app');
+    contextMenu.removeAttribute('data-target-path');
     if (target.closest('.desktop-icon')) {
+      var deskIcon = target.closest('.desktop-icon');
       items = [
         { label: 'Open', action: 'open-icon' },
-        { label: 'Get Info', action: 'info' },
-        { separator: true },
-        { label: 'Move to Trash', action: 'trash-icon' }
+        { label: 'Get Info', action: 'info' }
       ];
-      contextMenu.setAttribute('data-target-app', target.closest('.desktop-icon').getAttribute('data-desktop-app'));
+      contextMenu.setAttribute('data-target-app', deskIcon.getAttribute('data-desktop-app') || '');
     } else if (target.closest('.file-tile')) {
-      items = [
-        { label: 'Open', action: 'open-file' },
-        { label: 'Get Info', action: 'info' },
-        { separator: true },
-        { label: 'Move to Trash', action: 'trash-icon' }
-      ];
       var tile = target.closest('.file-tile');
-      contextMenu.setAttribute('data-target-app', tile.getAttribute('data-open-app') || 'finder');
+      var filePath = tile.getAttribute('data-path') || '';
+      var isFolder = tile.getAttribute('data-kind') === 'folder';
+      items = [
+        { label: isFolder ? 'Open Folder' : 'Open', action: 'open-file' },
+        { label: 'Get Info', action: 'info' }
+      ];
+      contextMenu.setAttribute('data-target-app', tile.getAttribute('data-open-app') || (isFolder ? 'finder' : 'notes'));
+      if (filePath) contextMenu.setAttribute('data-target-path', filePath);
     } else if (target.closest('.window')) {
       items = [
         { label: 'Close Window', action: 'close-window' },
         { label: 'Minimize', action: 'minimize-window' },
         { label: 'Zoom', action: 'zoom-window' },
         { separator: true },
+        { label: 'Tile Windows (Grid)', action: 'tile-bsp' },
         { label: 'Bring All to Front', action: 'bring-front' }
       ];
     } else {
       items = [
         { label: 'New Terminal Window', action: 'terminal' },
         { label: 'New Note', action: 'notes' },
+        { label: 'Spotlight Search…', action: 'spotlight' },
         { separator: true },
+        { label: 'Tile Windows (Grid)', action: 'tile-bsp' },
         { label: 'Show / Hide Dock', action: 'toggle-dock' },
         { label: 'Change Wallpaper', action: 'cycle-wallpaper' },
         { separator: true },
@@ -770,11 +928,27 @@
 
   function handleContextTarget(action) {
     var id = contextMenu.getAttribute('data-target-app');
-    if (action === 'open-icon' && id) openApp(id);
-    else if (action === 'open-file') { if (id) openApp(id); }
-    else if (action === 'info') notify('Wanix virtual item · 48.2 GB available');
-    else if (action === 'trash-icon') notify('Moved to Trash');
-    else performAction(action);
+    var path = contextMenu.getAttribute('data-target-path');
+    if (action === 'open-icon' && id) {
+      openApp(id);
+    } else if (action === 'open-file') {
+      if (path && id === 'notes') openApp('notes', { path: path });
+      else if (id) openApp(id);
+    } else if (action === 'info') {
+      if (path && window.AirDeskKernel && typeof window.AirDeskKernel.stat === 'function') {
+        window.AirDeskKernel.stat(path).then(function (info) {
+          var size = info && typeof info.Size === 'number' ? info.Size + ' bytes' : 'folder';
+          notify(path + ' · ' + size);
+        }).catch(function () {
+          notify(path + ' · Wanix item');
+        });
+      } else {
+        var persistence = window.AirDeskKernel && window.AirDeskKernel.persistence ? window.AirDeskKernel.persistence() : 'local';
+        notify('Wanix workspace · ' + persistence);
+      }
+    } else {
+      performAction(action);
+    }
   }
 
   /* Pointer */
@@ -1404,6 +1578,12 @@
     if (!isDown) return;
 
     if (key === 'Escape') {
+      var tutorial = document.getElementById('gesture-tutorial');
+      if (tutorial) {
+        var dismissBtn = tutorial.querySelector('.gesture-dismiss');
+        if (dismissBtn) dismissBtn.click();
+        return;
+      }
       if (spotlight && !spotlight.hidden) { closeSpotlight(); return; }
       if (menuButton || (contextMenu && !contextMenu.hidden)) { closeMenus(); return; }
     }
@@ -1418,6 +1598,7 @@
         case 'n': openApp('notes'); return;
         case 'f': openApp('finder'); return;
         case ',': openApp('settings'); return;
+        case '`': cycleFocusedWindow(shift); return;
         case 'k': openSpotlight(); return;
         case 'a': performAction('select-all'); return;
         case 'c': performAction('copy'); return;
@@ -1436,7 +1617,7 @@
 
     if (key === 'Backspace' || key === 'Delete') { deleteBackward(); return; }
     if (key === 'Return' || key === 'Enter') {
-      if (spotlight && !spotlight.hidden) { activateFirstSpotlightResult(); return; }
+      if (spotlight && !spotlight.hidden) { activateSelectedSpotlightResult(); return; }
       submitFocused();
       return;
     }
@@ -1471,38 +1652,70 @@
     if (state.focused) focusWindow(state.focused);
   }
 
-  function spotlightApps() {
-    return ['finder', 'terminal', 'workbench', 'notes', 'settings', 'welcome', 'trash'].map(function (id) {
-      return { id: id, name: apps[id].name, kind: id === 'trash' ? 'Utility' : 'Application' };
+  function spotlightEntries() {
+    var appItems = ['finder', 'terminal', 'workbench', 'notes', 'settings', 'welcome', 'trash'].map(function (id) {
+      var running = state.windows.find(function (entry) { return entry.id === id; });
+      var detail = running
+        ? (running.minimized ? 'Minimized · Restore window' : 'Running · Focus window')
+        : (id === 'trash' ? 'Utility · Wanix workspace' : 'Application · Wanix workspace');
+      return {
+        type: 'app',
+        id: id,
+        name: apps[id].name,
+        kind: id === 'trash' ? 'Utility' : 'Application',
+        detail: detail,
+        keywords: id + ' ' + apps[id].name.toLowerCase()
+      };
     });
+    var actionItems = [
+      { type: 'action', action: 'tile-bsp', iconId: 'workbench', name: 'Tile Windows (Grid)', kind: 'Window Action', detail: 'Arrange visible windows in a balanced grid', keywords: 'tile grid bsp arrange layout split' },
+      { type: 'action', action: 'tile-ribbon', iconId: 'workbench', name: 'Tile Windows (Ribbon)', kind: 'Window Action', detail: 'Primary window with side ribbon', keywords: 'tile ribbon split sidebar layout' },
+      { type: 'action', action: 'cascade-windows', iconId: 'workbench', name: 'Cascade Windows', kind: 'Window Action', detail: 'Reset and stagger open windows', keywords: 'cascade reset windows arrange' },
+      { type: 'action', action: 'toggle-appearance', iconId: 'settings', name: appearance === 'dark' ? 'Switch to Light Appearance' : 'Switch to Dark Appearance', kind: 'Appearance', detail: 'Toggle desktop color theme', keywords: 'theme light dark appearance mode' },
+      { type: 'action', action: 'cycle-wallpaper', iconId: 'settings', name: 'Next Wallpaper', kind: 'Appearance', detail: 'Cycle Aurora, Dune, and Graphite backdrops', keywords: 'wallpaper background aurora dune graphite' },
+      { type: 'action', action: 'show-gestures', iconId: 'welcome', name: 'Show Air Cursor Gestures', kind: 'Help', detail: 'View touch and pointer gesture guide', keywords: 'gestures help tutorial guide touch' }
+    ];
+    return appItems.concat(actionItems);
   }
 
   function renderSpotlight(query) {
     var term = String(query || '').trim().toLowerCase();
-    var results = spotlightApps().filter(function (entry) {
-      return !term || entry.name.toLowerCase().indexOf(term) >= 0 || entry.kind.toLowerCase().indexOf(term) >= 0;
+    var allEntries = spotlightEntries();
+    var results = allEntries.filter(function (entry) {
+      if (!term) return entry.type === 'app';
+      return entry.name.toLowerCase().indexOf(term) >= 0 ||
+        entry.kind.toLowerCase().indexOf(term) >= 0 ||
+        entry.keywords.indexOf(term) >= 0;
     });
     if (!results.length) {
-      spotlightResults.innerHTML = '<div class="spotlight-empty">No applications match “' + escapeHTML(term) + '”</div>';
+      spotlightResults.innerHTML = '<div class="spotlight-empty">No applications or actions match “' + escapeHTML(term) + '”</div>';
       return;
     }
+    spotlightResults.setAttribute('role', 'listbox');
     spotlightResults.innerHTML = results.map(function (entry, index) {
-      return '<button class="spotlight-result' + (index === 0 ? ' selected' : '') + '" data-spotlight-app="' + entry.id + '">' +
-        appIcon(entry.id) +
-        '<span><strong>' + entry.name + '</strong><small>' + entry.kind + ' · Wanix workspace</small></span>' +
+      var iconKey = entry.type === 'app' ? entry.id : entry.iconId;
+      var attr = entry.type === 'app'
+        ? 'data-spotlight-app="' + entry.id + '"'
+        : 'data-spotlight-action="' + entry.action + '"';
+      return '<button type="button" role="option" aria-selected="' + (index === 0 ? 'true' : 'false') + '" class="spotlight-result' + (index === 0 ? ' selected' : '') + '" ' + attr + '>' +
+        appIcon(iconKey) +
+        '<span><strong>' + escapeHTML(entry.name) + '</strong><small>' + escapeHTML(entry.detail) + '</small></span>' +
       '</button>';
     }).join('');
     $$('.spotlight-result', spotlightResults).forEach(function (button) {
       button.addEventListener('click', function () {
+        var targetApp = button.getAttribute('data-spotlight-app');
+        var targetAction = button.getAttribute('data-spotlight-action');
         closeSpotlight();
-        openApp(button.getAttribute('data-spotlight-app'));
+        if (targetApp) openApp(targetApp);
+        else if (targetAction) performAction(targetAction);
       });
     });
   }
 
-  function activateFirstSpotlightResult() {
-    var first = $('.spotlight-result', spotlightResults);
-    if (first) first.click();
+  function activateSelectedSpotlightResult() {
+    var selected = $('.spotlight-result.selected', spotlightResults) || $('.spotlight-result', spotlightResults);
+    if (selected) selected.click();
   }
 
   function escapeHTML(value) {
@@ -1685,15 +1898,58 @@
       if (titleWin && !titleWin.managerHandle) toggleMaximize(titleWin);
     });
 
-    $$('.titlebar').forEach(function (bar) {
-      bar.addEventListener('dblclick', function () { /* delegated below */ });
+    document.addEventListener('contextmenu', function (event) {
+      if (event.target.closest('input, textarea, [contenteditable="true"], wanix-term, .wterm-term')) return;
+      event.preventDefault();
+      closeMenus();
+      showContextMenu(event.clientX, event.clientY, event.target);
     });
 
-    windowLayer.addEventListener('dblclick', function (event) {
-      if (event.target.closest('.titlebar') && !event.target.closest('.traffic')) {
-        var winEl = event.target.closest('.window');
-        var win = state.windows.find(function (entry) { return entry.el === winEl; });
-        if (win) toggleMaximize(win);
+    document.addEventListener('keydown', function (event) {
+      if (event.defaultPrevented) return;
+      var tutorial = document.getElementById('gesture-tutorial');
+      if (event.key === 'Escape') {
+        if (tutorial) {
+          event.preventDefault();
+          var dismissBtn = tutorial.querySelector('.gesture-dismiss');
+          if (dismissBtn) dismissBtn.click();
+          return;
+        }
+        if (spotlight && !spotlight.hidden) {
+          event.preventDefault();
+          closeSpotlight();
+          return;
+        }
+        if (menuButton || (contextMenu && !contextMenu.hidden)) {
+          event.preventDefault();
+          closeMenus();
+          return;
+        }
+      }
+      var mod = event.metaKey || event.ctrlKey;
+      var inTerminal = !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('wanix-term, .wterm-term'));
+      if (mod && !event.altKey) {
+        var keyLower = (event.key || '').toLowerCase();
+        if (keyLower === 'k') {
+          event.preventDefault();
+          if (spotlight && !spotlight.hidden) closeSpotlight();
+          else openSpotlight();
+          return;
+        }
+        if (keyLower === ',' && !inTerminal) {
+          event.preventDefault();
+          openApp('settings');
+          return;
+        }
+        if (keyLower === '`' && !inTerminal) {
+          event.preventDefault();
+          cycleFocusedWindow(event.shiftKey);
+          return;
+        }
+        if (event.metaKey && !inTerminal) {
+          if (keyLower === 'w' && state.focused) { event.preventDefault(); closeWindow(state.focused); return; }
+          if (keyLower === 'm' && state.focused) { event.preventDefault(); minimizeWindow(state.focused); return; }
+        }
       }
     });
 
@@ -1703,7 +1959,7 @@
     spotlightInput.addEventListener('input', function () { renderSpotlight(spotlightInput.value); });
     spotlightInput.addEventListener('keydown', function (event) {
       if (event.key === 'Escape') { event.preventDefault(); closeSpotlight(); }
-      else if (event.key === 'Enter') { event.preventDefault(); activateFirstSpotlightResult(); }
+      else if (event.key === 'Enter') { event.preventDefault(); activateSelectedSpotlightResult(); }
       else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         var results = $$('.spotlight-result', spotlightResults);
@@ -1711,8 +1967,15 @@
         var index = results.findIndex(function (item) { return item.classList.contains('selected'); });
         if (index < 0) index = 0;
         index = event.key === 'ArrowDown' ? (index + 1) % results.length : (index - 1 + results.length) % results.length;
-        results.forEach(function (item) { item.classList.remove('selected'); });
+        results.forEach(function (item) {
+          item.classList.remove('selected');
+          item.setAttribute('aria-selected', 'false');
+        });
         results[index].classList.add('selected');
+        results[index].setAttribute('aria-selected', 'true');
+        if (typeof results[index].scrollIntoView === 'function') {
+          results[index].scrollIntoView({ block: 'nearest' });
+        }
       }
     });
 
@@ -1747,14 +2010,33 @@
 
   function init() {
     debugLog('desktop.init host=' + (window.AD && window.AD.host) + ' runtime=' + (window.AD && window.AD.runtime));
-    document.body.classList.add('native');
+    if (AD.native) {
+      document.body.classList.add('native');
+    } else {
+      document.body.classList.remove('native');
+    }
     setAppearance(window.AIRDESK_APPEARANCE || loadPreference('appearance', 'dark'), false);
     setWallpaper(loadPreference('wallpaper', 'aurora'));
     if (loadPreference('reduce-transparency', 'false') === 'true') document.body.classList.add('reduce-transparency');
+    var prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var savedMotion = loadPreference('no-motion', '');
+    if (savedMotion === 'true' || (savedMotion === '' && prefersReducedMotion)) {
+      document.body.classList.add('no-motion');
+    }
 
     $('.apple').innerHTML = icons.apple || '';
     $('[data-menu="control"]').innerHTML = icons.settings || '';
-    $('[data-menu="battery"]').innerHTML = (icons.battery || '') + '<span>82%</span>';
+    var batteryButton = $('[data-menu="battery"]');
+    if (batteryButton) {
+      batteryButton.innerHTML = icons.wifi || '';
+      batteryButton.setAttribute('aria-label', 'Session status');
+      if (navigator.getBattery) {
+        navigator.getBattery().then(function (bat) {
+          var pct = Math.round((bat.level || 0) * 100);
+          if (pct > 0) batteryButton.innerHTML = (icons.battery || '') + '<span>' + pct + '%</span>';
+        }).catch(function () { /* keep direct status icon */ });
+      }
+    }
 
     clock.textContent = '';
     updateClock();
@@ -1846,7 +2128,9 @@
 
   window.AirDeskDesktop = {
     openApp: openApp,
-    reopenApp: reopenApp
+    reopenApp: reopenApp,
+    tileWindows: tileWindows,
+    cascadeWindows: cascadeWindows
   };
 
   if (document.readyState === 'loading') {

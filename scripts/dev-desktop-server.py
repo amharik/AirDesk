@@ -25,13 +25,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description="Serve the AirDesk desktop shell on loopback.")
     parser.add_argument("--root", default=DEFAULT_ROOT)
-    parser.add_argument("--port", type=int, default=8123)
+    parser.add_argument("--port", type=int, default=3000)
+    parser.add_argument("--host", default="0.0.0.0")
     args = parser.parse_args()
 
     root = os.path.abspath(args.root)
     handler = functools.partial(Handler, directory=root)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler)
-    print("Serving %s at http://127.0.0.1:%d/" % (root, args.port))
+    server = http.server.ThreadingHTTPServer((args.host, args.port), handler)
+    print("Serving %s at http://%s:%d/" % (root, args.host, args.port))
     server.serve_forever()
 
 

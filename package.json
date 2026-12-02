@@ -1,0 +1,10 @@
+{
+  "name": "airdesk-root",
+  "private": true,
+  "scripts": {
+    "dev": "python3 scripts/dev-desktop-server.py",
+    "start": "python3 scripts/dev-desktop-server.py",
+    "build": "npm --prefix web run build",
+    "lint": "npm --prefix web run lint"
+  }
+}

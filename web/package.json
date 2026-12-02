@@ -33,6 +33,7 @@
     "just-bash": "3.6.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.1",
+    "vite": "8.4.0",
     "vitest": "5.0.5"
   }
 }

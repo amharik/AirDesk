@@ -190,6 +190,7 @@ export function startEndpointPage(
   const detail = requireElement<HTMLElement>(document, 'endpoint-detail');
   const error = requireElement<HTMLElement>(document, 'endpoint-error');
   const reconnect = requireElement<HTMLButtonElement>(document, 'endpoint-reconnect');
+  const fullscreenButton = document.getElementById('endpoint-fullscreen') as HTMLButtonElement | null;
   const workspace = requireElement<HTMLElement>(document, 'endpoint-workspace');
   const display = requireElement<HTMLElement>(document, 'endpoint-display');
   const endpoint = requireElement<HTMLElement>(document, 'endpoint-url');
@@ -279,6 +280,7 @@ export function startEndpointPage(
     const codeInput = requireElement<HTMLTextAreaElement>(document, 'pairing-code');
     const pinInput = requireElement<HTMLInputElement>(document, 'pairing-pin');
     const joinButton = requireElement<HTMLButtonElement>(document, 'pairing-join');
+    const resetButton = document.getElementById('pairing-reset') as HTMLButtonElement | null;
     const joinError = requireElement<HTMLElement>(document, 'pairing-error');
     const sasBox = requireElement<HTMLElement>(document, 'pairing-sas');
     const sasValue = requireElement<HTMLElement>(document, 'pairing-sas-value');
@@ -292,17 +294,37 @@ export function startEndpointPage(
       sasBox.hidden = phase !== 'awaiting-sas' && phase !== 'completed';
       if (phase === 'awaiting-sas' && detail?.sas) {
         sasValue.textContent = detail.sas;
+        sasInput.focus();
       }
       if (phase === 'completed') {
         note.hidden = false;
         note.textContent = 'The host registered this tab as a trusted peer for this session.';
+      } else if (phase === 'idle' || phase === 'joining') {
+        note.hidden = true;
+        note.textContent = '';
       }
       joinButton.disabled = phase === 'joining' || phase === 'awaiting-sas' || phase === 'completed';
       confirmButton.disabled = phase !== 'awaiting-sas';
+      if (resetButton) {
+        resetButton.hidden = phase !== 'failed' && phase !== 'awaiting-sas';
+      }
+    };
+
+    const resetFlow = (): void => {
+      pairingJoinFlow?.dispose();
+      pairingJoinFlow = null;
+      sasInput.value = '';
+      sasValue.textContent = '';
+      updatePhase('idle');
+      codeInput.focus();
     };
 
     const ensureFlow = async (): Promise<PairingJoinFlow> => {
-      if (pairingJoinFlow) return pairingJoinFlow;
+      if (pairingJoinFlow && pairingJoinFlow.phase !== 'failed') return pairingJoinFlow;
+      if (pairingJoinFlow) {
+        pairingJoinFlow.dispose();
+        pairingJoinFlow = null;
+      }
       const relay = pairingRelayChannel;
       if (!relay) throw new Error('pairing relay is not enabled');
       const factory = options.pairingJoinSessionFactory ?? createDefaultPairingJoinSession;
@@ -315,7 +337,7 @@ export function startEndpointPage(
       return pairingJoinFlow;
     };
 
-    joinButton.addEventListener('click', () => {
+    const submitJoin = (): void => {
       void (async () => {
         const code = codeInput.value.trim();
         if (!code) {
@@ -323,6 +345,7 @@ export function startEndpointPage(
           return;
         }
         const pin = pinInput.value.trim();
+        sasInput.value = '';
         try {
           const flow = await ensureFlow();
           updatePhase('joining');
@@ -333,14 +356,30 @@ export function startEndpointPage(
           });
         }
       })();
-    });
+    };
 
-    confirmButton.addEventListener('click', () => {
+    const submitConfirm = (): void => {
       if (!pairingJoinFlow) return;
       try {
         pairingJoinFlow.confirm(sasInput.value);
       } catch {
         updatePhase('failed', { error: 'The verification code does not match.' });
+      }
+    };
+
+    joinButton.addEventListener('click', submitJoin);
+    confirmButton.addEventListener('click', submitConfirm);
+    resetButton?.addEventListener('click', resetFlow);
+    pinInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !joinButton.disabled) {
+        event.preventDefault();
+        submitJoin();
+      }
+    });
+    sasInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !confirmButton.disabled) {
+        event.preventDefault();
+        submitConfirm();
       }
     });
   }
@@ -394,6 +433,17 @@ export function startEndpointPage(
     updateSurfaceState();
   };
 
+  const updateFullscreenButton = (): void => {
+    if (!fullscreenButton) return;
+    const hasSurface = !surface.hidden || !videoCanvas.hidden;
+    const activeTarget = videoActive ? videoCanvas : surface;
+    const canFullscreen =
+      document.fullscreenEnabled !== false &&
+      typeof activeTarget.requestFullscreen === 'function';
+    fullscreenButton.hidden = !(client.snapshot().status === 'connected' && hasSurface && canFullscreen);
+    fullscreenButton.textContent = document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen';
+  };
+
   const update = (): void => {
     const snapshot = client.snapshot();
     if (snapshot.status !== 'connected' && surfaceRevision >= 0) clearSurface();
@@ -410,6 +460,7 @@ export function startEndpointPage(
     display.textContent = snapshot.displaySessionId;
     endpoint.textContent = config.endpoint;
     indicator.dataset.status = snapshot.status;
+    updateFullscreenButton();
   };
 
   const detailText = (statusValue: BrowserEndpointStatus): string => {
@@ -568,10 +619,25 @@ export function startEndpointPage(
       ? new ResizeObserverConstructor(() => updateViewport())
       : null;
   resizeObserver?.observe(document.documentElement);
+  const toggleFullscreen = (): void => {
+    if (document.fullscreenElement) {
+      if (typeof document.exitFullscreen === 'function') {
+        void Promise.resolve(document.exitFullscreen()).catch(() => {});
+      }
+      return;
+    }
+    const target = videoActive ? videoCanvas : surface;
+    if (typeof target.requestFullscreen === 'function') {
+      void Promise.resolve(target.requestFullscreen()).catch(() => {});
+    }
+  };
+
   window.addEventListener('resize', updateViewport);
   document.addEventListener('focusin', onFocusIn);
   document.addEventListener('focusout', onFocusOut);
+  document.addEventListener('fullscreenchange', updateFullscreenButton);
   window.addEventListener('pagehide', onPageHide);
+  fullscreenButton?.addEventListener('click', toggleFullscreen);
   reconnect.addEventListener('click', () => {
     void reconnectNow();
   });
@@ -595,7 +661,9 @@ export function startEndpointPage(
     window.removeEventListener('resize', updateViewport);
     document.removeEventListener('focusin', onFocusIn);
     document.removeEventListener('focusout', onFocusOut);
+    document.removeEventListener('fullscreenchange', updateFullscreenButton);
     window.removeEventListener('pagehide', onPageHide);
+    fullscreenButton?.removeEventListener('click', toggleFullscreen);
     void client.stop();
   }
 
@@ -631,7 +699,7 @@ export function startEndpointPage(
       return {
         skippedFrames: surfaceSkipped,
         medianIntervalMs: median,
-        lastIntervalMs: sorted[sorted.length - 1] ?? null
+        lastIntervalMs: frameIntervalsMs[frameIntervalsMs.length - 1] ?? null
       };
     },
     surfaceLiveness(): SurfaceLiveness {

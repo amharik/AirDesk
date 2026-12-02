@@ -555,8 +555,8 @@
     });
   }
   function escapeMarkdown(string) {
-    return markdownEscapes.reduce(function(accumulator, escape) {
-      return accumulator.replace(escape[0], escape[1]);
+    return markdownEscapes.reduce(function(accumulator, escape2) {
+      return accumulator.replace(escape2[0], escape2[1]);
     }, string);
   }
   function cleanAttribute(attribute) {
@@ -841,31 +841,35 @@
       } else if (node.nodeType === 1) {
         replacement = replacementForNode.call(self, node);
       }
-      return join(output, replacement);
-    }, "");
+      join(output, replacement);
+      return output;
+    }, []);
   }
   function postProcess(output) {
     var self = this;
     this.rules.forEach(function(rule) {
       if (typeof rule.append === "function") {
-        output = join(output, rule.append(self.options));
+        join(output, rule.append(self.options));
       }
     });
-    return output.replace(/^[\t\r\n]+/, "").replace(/[\t\r\n\s]+$/, "");
+    return output.join("").replace(/^[\t\r\n]+/, "").replace(/[\t\r\n\s]+$/, "");
   }
   function replacementForNode(node) {
     var rule = this.rules.forNode(node);
-    var content = process2.call(this, node);
+    var content = process2.call(this, node).join("");
     var whitespace = node.flankingWhitespace;
     if (whitespace.leading || whitespace.trailing) content = content.trim();
     return whitespace.leading + rule.replacement(content, node, this.options) + whitespace.trailing;
   }
   function join(output, replacement) {
-    var s12 = trimTrailingNewlines(output);
+    var tail = output.pop() || "";
+    var s12 = trimTrailingNewlines(tail);
     var s22 = trimLeadingNewlines(replacement);
-    var nls = Math.max(output.length - s12.length, replacement.length - s22.length);
+    var nls = Math.max(tail.length - s12.length, replacement.length - s22.length);
     var separator = "\n\n".substring(0, nls);
-    return s12 + separator + s22;
+    if (s12) output.push(s12);
+    if (separator) output.push(separator);
+    if (s22) output.push(s22);
   }
   function canConvert(input) {
     return input != null && (typeof input === "string" || input.nodeType && (input.nodeType === 1 || input.nodeType === 9 || input.nodeType === 11));
@@ -22038,14 +22042,14 @@ ${na}`;
     }
     return n;
   }
-  function ST(e10) {
+  function ST2(e10) {
     return e10 !== null && typeof e10 == "object" && "then" in e10 && typeof e10.then == "function";
   }
   function ut(e10, t, n, r) {
     return ((...s) => {
       vt(t, n, `${r} call`);
       let i = e10(...s);
-      return ST(i) ? i.then((o) => (vt(t, n, `${r} post-await`), o), (o) => {
+      return ST2(i) ? i.then((o) => (vt(t, n, `${r} post-await`), o), (o) => {
         throw vt(t, n, `${r} post-await`), o;
       }) : (vt(t, n, `${r} return`), i);
     });
@@ -38866,12 +38870,15 @@ Options:
   });
 
   // node_modules/ansi-regex/index.js
+  var ST = String.raw`(?:\u001B\u005C|\u009C)`;
+  var stringControls = String.raw`\u0018\u001A\u001B\u0080-\u009F`;
+  var osc = String.raw`(?:\u001B\]|\u009D)[^\u0007${stringControls}]*(?:\u0007|${ST})`;
+  var controlString = String.raw`(?:\u001B[PX^_k]|[\u0090\u0098\u009E\u009F])[^${stringControls}]*${ST}`;
+  var linuxPalette = String.raw`\u001B\](?:P[\dA-Fa-f]{7}|R)(?:\u0007|${ST})?`;
+  var csi = String.raw`(?:\u001B\[|\u009B)[\u0030-\u003F]*[\u0020-\u002F]*[\u0040-\u007E]`;
+  var escape = String.raw`\u001B(?:[\u0020-\u002F]+[\u0030-\u007E]|[\dA-PR-TZcf-oq-uy=><~|}])`;
+  var pattern = `${linuxPalette}|${osc}|${controlString}|${csi}|${escape}`;
   function ansiRegex({ onlyFirst = false } = {}) {
-    const ST2 = String.raw`(?:\u0007|\u001B\u005C|\u009C)`;
-    const osc = String.raw`(?:(?:\u001B\]|\u009D)[^\u0007\u001B\u009C\u009D]*${ST2})`;
-    const csi = String.raw`[\u001B\u009B][[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?[A-PR-TZcf-nq-uy=><~]`;
-    const csiPrivate = String.raw`(?:\u001B\[|\u009B)[<=>][0-9;:]*[A-PR-TZcf-nq-uy~]`;
-    const pattern = `${osc}|${csiPrivate}|${csi}`;
     return new RegExp(pattern, onlyFirst ? void 0 : "g");
   }
 
@@ -45469,13 +45476,13 @@ Options:
     return 0;
   }
   function sanitizeControlSequences(value) {
-    const escape = String.fromCharCode(27);
+    const escape2 = String.fromCharCode(27);
     const bell = String.fromCharCode(7);
     let text = "";
     let index = 0;
     while (index < value.length) {
       const character = value[index];
-      if (character === escape) {
+      if (character === escape2) {
         const next2 = value[index + 1];
         if (next2 === "]") {
           index += 2;
@@ -45484,7 +45491,7 @@ Options:
               index += 1;
               break;
             }
-            if (value[index] === escape && value[index + 1] === "\\") {
+            if (value[index] === escape2 && value[index + 1] === "\\") {
               index += 2;
               break;
             }
@@ -45495,7 +45502,7 @@ Options:
         if (next2 === "P" || next2 === "^" || next2 === "_") {
           index += 2;
           while (index < value.length) {
-            if (value[index] === escape && value[index + 1] === "\\") {
+            if (value[index] === escape2 && value[index + 1] === "\\") {
               index += 2;
               break;
             }
@@ -45860,8 +45867,8 @@ Options:
   function redactSensitiveText(value) {
     let text = sanitizeTerminalText(value);
     let redacted = false;
-    for (const pattern of sensitivePatterns()) {
-      text = text.replace(pattern, (_match, key) => {
+    for (const pattern2 of sensitivePatterns()) {
+      text = text.replace(pattern2, (_match, key) => {
         redacted = true;
         return key ? `${key}=[redacted]` : "[redacted]";
       });

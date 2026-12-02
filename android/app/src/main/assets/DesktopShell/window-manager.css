@@ -289,6 +289,10 @@ body.wb-lock iframe {
 
 /* src/desktop/shell-runtime.css */
 .winbox.airdesk-window {
+  left: 0 !important;
+  top: 0 !important;
+  transform: translate3d(var(--airdesk-window-x, 0px), var(--airdesk-window-y, 0px), 0);
+  will-change: transform;
   pointer-events: auto;
   min-width: 380px;
   min-height: 260px;
@@ -383,7 +387,10 @@ body[data-appearance=light] .airdesk-titlebar {
 .airdesk-titlebar-actions {
   position: relative;
   z-index: 3;
+  display: flex;
   flex: 0 0 auto;
+  gap: 6px;
+  align-items: center;
   margin-left: auto;
   color: var(--muted);
   font-family: var(--mono);
@@ -391,7 +398,44 @@ body[data-appearance=light] .airdesk-titlebar {
   letter-spacing: .08em;
   text-transform: uppercase;
 }
+.airdesk-traffic button:focus-visible,
+.winbox.airdesk-window button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.airdesk-window-badge {
+  padding: 2px 7px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.airdesk-window-badge[data-tone=active] {
+  color: #6fe3ff;
+}
+.airdesk-window-badge[data-tone=waiting] {
+  color: #f5c86f;
+}
+.airdesk-window-badge[data-tone=blocked] {
+  color: #f59e6f;
+}
+.airdesk-window-badge[data-tone=failed] {
+  color: #ff6b7a;
+}
+body[data-appearance=light] .airdesk-window-badge[data-tone=active] {
+  color: #0369a1;
+}
+body[data-appearance=light] .airdesk-window-badge[data-tone=waiting] {
+  color: #9a5b00;
+}
+body[data-appearance=light] .airdesk-window-badge[data-tone=blocked] {
+  color: #b45309;
+}
+body[data-appearance=light] .airdesk-window-badge[data-tone=failed] {
+  color: #be123c;
+}
 .airdesk-window-body {
+  contain: content;
+  isolation: isolate;
   background: var(--window-body);
   color: var(--text);
 }
