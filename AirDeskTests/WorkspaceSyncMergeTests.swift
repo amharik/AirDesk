@@ -1,3 +1,7 @@
+import XCTest
+@testable import AirDesk
+
+final class WorkspaceSyncMergeTests: XCTestCase {
     func testSnapshotMergeCombinesFieldsAndKeepsLocalOnConflict() throws {
         var local = makeSnapshot(fields: [
             "metadata.name": lww("local", revision: 1, deviceId: "a"),
@@ -98,3 +102,4 @@
     ) -> WorkspaceSyncJSONValue {
         WorkspaceSyncLWWValue(value: .string(value), revision: revision, deviceId: deviceId).json
     }
+}

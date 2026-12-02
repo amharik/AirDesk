@@ -44,7 +44,8 @@ final class IrohTerminalFabricTransportTests: XCTestCase {
     override func setUp() {
         super.setUp()
         transport = IrohTerminalFabricTransport()
-        recorder = IrohOutboundRecorder()
+        let recorder = IrohOutboundRecorder()
+        self.recorder = recorder
         transport.outbound = { [recorder] payload in
             recorder.record(payload)
         }
@@ -52,7 +53,7 @@ final class IrohTerminalFabricTransportTests: XCTestCase {
 
     override func tearDown() async throws {
         await transport.close()
-        await super.tearDown()
+        try await super.tearDown()
     }
 
     private func drain(_ iterations: Int = 20) async {

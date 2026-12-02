@@ -89,6 +89,7 @@ final class AdPairRelayBridgeTests: XCTestCase {
             )
         )
         bridge.attach(to: host)
+        try bridge.startHost(mode: .pin)
 
         let browser = try await BrowserEndpointTestClient.connect(
             port: address.port,
@@ -97,8 +98,8 @@ final class AdPairRelayBridgeTests: XCTestCase {
         )
         defer { browser.close() }
 
-        let share = AdPairWireMessage.share(Data(repeating: 1, count: 32))
-        browser.sendText(wireText(try share.encoded()))
+        let share = try AdPairWireMessage.share(Data(repeating: 1, count: 32))
+        browser.sendText(wireText(share))
 
         for _ in 0..<50 {
             if case .failed = bridge.state { return }

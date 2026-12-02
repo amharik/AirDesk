@@ -118,7 +118,8 @@ final class ADFPEnvelopeCoreBridgeTests: XCTestCase {
 
         let encodedInput = try ADFPEnvelopeCodec.encodeInput(fixtureInputEvent(), header: header, core: core)
         XCTAssertEqual(encodedInput, marker)
-        XCTAssertEqual(try ADFPEnvelopeJSON.parseEnvelope(routedJSONs.single()!).payloadType, "InputEvent")
+        let routedInput = try XCTUnwrap(routedJSONs.first)
+        XCTAssertEqual(try ADFPEnvelopeJSON.parseEnvelope(routedInput).payloadType, "InputEvent")
 
         var routedControl: [String] = []
         let controlCore = RecordingBridge(marker: marker, recorder: { routedControl.append($0) })
@@ -138,7 +139,8 @@ final class ADFPEnvelopeCoreBridgeTests: XCTestCase {
         )
         let encodedControl = try ADFPEnvelopeCodec.encodeControl(control, header: header, core: controlCore)
         XCTAssertEqual(encodedControl, marker)
-        XCTAssertEqual(try ADFPEnvelopeJSON.parseEnvelope(routedControl.single()!).payloadType, "ControlMessage")
+        let routedControlJSON = try XCTUnwrap(routedControl.first)
+        XCTAssertEqual(try ADFPEnvelopeJSON.parseEnvelope(routedControlJSON).payloadType, "ControlMessage")
     }
 
     func testCodecEncodeRejectsInputWhenTheCoreBridgeFails() throws {

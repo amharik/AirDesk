@@ -150,9 +150,9 @@ final class BrowserEndpointVideoTests: XCTestCase {
             BrowserEndpointSurfaceImage(jpegData: Data([0xFF, 0xD8]), width: 2, height: 1)
         }
 
-        try service.start(allowedOrigin: origin)
+        try service.start(allowedOrigin: origin, workspaceId: "workspace-alpha")
         let endpointURL = try XCTUnwrap(service.endpointURL)
-        let port = try XCTUnwrap(endpointURL.port)
+        let port = UInt16(try XCTUnwrap(endpointURL.port))
         let endpointToken = try XCTUnwrap(
             URLComponents(url: endpointURL, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "token" })?.value
@@ -211,9 +211,9 @@ final class BrowserEndpointVideoTests: XCTestCase {
             BrowserEndpointSurfaceImage(jpegData: Data([0xFF, 0xD8]), width: 2, height: 1)
         }
 
-        try service.start(allowedOrigin: origin)
+        try service.start(allowedOrigin: origin, workspaceId: "workspace-alpha")
         let endpointURL = try XCTUnwrap(service.endpointURL)
-        let port = try XCTUnwrap(endpointURL.port)
+        let port = UInt16(try XCTUnwrap(endpointURL.port))
         let endpointToken = try XCTUnwrap(
             URLComponents(url: endpointURL, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "token" })?.value

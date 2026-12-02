@@ -1,6 +1,7 @@
 import XCTest
 @testable import AirDesk
 
+@MainActor
 final class AppSettingsTerminalTransportTests: XCTestCase {
     func testTransportDefaultsToSSHAndPersists() {
         let suiteName = "AppSettingsTerminalTransportTests-\(UUID().uuidString)"

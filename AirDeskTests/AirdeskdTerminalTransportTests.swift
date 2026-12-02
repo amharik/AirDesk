@@ -145,7 +145,7 @@ final class AirdeskdTerminalTransportTests: XCTestCase {
 
     override func tearDown() async throws {
         await channel.close()
-        await super.tearDown()
+        try await super.tearDown()
     }
 
     private func drain(_ iterations: Int = 20) async {
@@ -292,7 +292,7 @@ final class AirdeskdTerminalTransportTests: XCTestCase {
         await drain()
 
         XCTAssertEqual(controller.state, .attached)
-        XCTAssertEqual(recorder.all, [attached, firstData, secondData])
+        XCTAssertEqual(received.all, [attached, firstData, secondData])
         XCTAssertEqual(events.dataCount, 2)
         let acknowledged = await controller.acknowledgedSequence
         XCTAssertEqual(acknowledged, 2)

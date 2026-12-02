@@ -2,6 +2,7 @@ import XCTest
 
 @testable import AirDesk
 
+@MainActor
 final class AppSettingsBrowserVideoTests: XCTestCase {
     func testBrowserVideoDefaultsOffAndPersists() {
         let suiteName = "AppSettingsBrowserVideoTests-\(UUID().uuidString)"

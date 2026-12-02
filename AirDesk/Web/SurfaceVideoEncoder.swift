@@ -138,8 +138,8 @@ final class VideoToolboxSurfaceEncoder: SurfaceVideoEncoderEngine, @unchecked Se
             let notSync = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
                 .map { attachments in
                     let array = attachments as? [[CFString: Any]]
-                    return (array?.first?[kCMSampleAttachmentKey_NotSync] as? Bool) ?? true
-                } ?? true
+                    return (array?.first?[kCMSampleAttachmentKey_NotSync] as? Bool) ?? false
+                } ?? false
             sample = SurfaceVideoSample(
                 codec: codec,
                 data: data,
