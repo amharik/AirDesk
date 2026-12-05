@@ -62,14 +62,17 @@ enum IrohIdentityStore {
     static let service = "com.airdesk.ios.iroh"
     static let account = "secret-key"
 
-    static func loadOrCreate() throws -> Data {
-        if let stored = try SecureStorage.load(service: service, account: account) {
+    static func loadOrCreate(
+        serviceName: String = IrohIdentityStore.service,
+        accountName: String = IrohIdentityStore.account
+    ) throws -> Data {
+        if let stored = try SecureStorage.load(service: serviceName, account: accountName) {
             guard stored.count == 32 else { throw IrohFabricError.invalidIdentity }
             return stored
         }
         let seed = SecretKey.generate().toBytes()
         guard seed.count == 32 else { throw IrohFabricError.invalidIdentity }
-        try SecureStorage.save(seed, service: service, account: account)
+        try SecureStorage.save(seed, service: serviceName, account: accountName)
         return seed
     }
 }

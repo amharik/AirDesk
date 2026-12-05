@@ -6,6 +6,11 @@ on:
     paths:
       - "AirDeskMac/**"
       - "AirDeskMacTests/**"
+      - "AirDesk/Identity/**"
+      - "AirDesk/Fabric/IrohFabricChannel.swift"
+      - "AirDesk/Fabric/IrohFabricConfiguration.swift"
+      - "AirDesk/Fabric/IrohFabricTransport.swift"
+      - "AirDesk/Security/SecureStorage.swift"
       - "AirDesk/Web/LocalAssetServer.swift"
       - "AirDesk/Resources/DesktopShell/**"
       - "AirDesk/Workspace/WorkspaceHost.swift"
@@ -19,6 +24,11 @@ on:
     paths:
       - "AirDeskMac/**"
       - "AirDeskMacTests/**"
+      - "AirDesk/Identity/**"
+      - "AirDesk/Fabric/IrohFabricChannel.swift"
+      - "AirDesk/Fabric/IrohFabricConfiguration.swift"
+      - "AirDesk/Fabric/IrohFabricTransport.swift"
+      - "AirDesk/Security/SecureStorage.swift"
       - "AirDesk/Web/LocalAssetServer.swift"
       - "AirDesk/Resources/DesktopShell/**"
       - "AirDesk/Workspace/WorkspaceHost.swift"

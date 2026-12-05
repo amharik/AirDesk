@@ -1,6 +1,30 @@
 import Combine
 import Foundation
 
+enum AdPairLivePeerState: Equatable {
+    case stopped
+    case starting
+    case ready
+    case connecting
+    case connected
+    case failed
+}
+
+@MainActor
+protocol AdPairLivePeer: AnyObject {
+    var pairingState: AdPairLivePeerState { get }
+    var endpointID: String { get }
+    var ticket: String { get }
+    var remoteEndpointID: String? { get }
+    var lastError: String? { get }
+    var onPairingMessage: ((Data) -> Void)? { get set }
+
+    func start(relayPolicy: IrohRelayPolicy) async
+    func connect(to ticket: String, expectedEndpointID: String?) async throws
+    func disconnect(from endpointID: String)
+    func sendPairing(_ payload: Data) -> Bool
+}
+
 @MainActor
 final class AdPairLiveSession: ObservableObject {
     enum Role {
@@ -39,7 +63,7 @@ final class AdPairLiveSession: ObservableObject {
     @Published private(set) var lastError: String?
 
     private let identity: DeviceIdentity
-    private let peer: IrohFabricPeer
+    private let peer: any AdPairLivePeer
     private let registry: DeviceRegistry?
     private let relayPolicy: IrohRelayPolicy
     private let peerDisplayLabel: String?
@@ -53,7 +77,7 @@ final class AdPairLiveSession: ObservableObject {
     init(
         role: Role,
         identity: DeviceIdentity,
-        peer: IrohFabricPeer,
+        peer: any AdPairLivePeer,
         registry: DeviceRegistry? = nil,
         relayPolicy: IrohRelayPolicy = .directOnly,
         peerDisplayLabel: String? = nil,
@@ -217,14 +241,14 @@ final class AdPairLiveSession: ObservableObject {
     }
 
     private func ensurePeerReady(requireTicket: Bool) async throws {
-        switch peer.state {
+        switch peer.pairingState {
         case .stopped, .failed:
             await peer.start(relayPolicy: relayPolicy)
         case .starting, .ready, .connecting, .connected:
             break
         }
         for _ in 0..<50 {
-            if peer.state == .failed {
+            if peer.pairingState == .failed {
                 throw AdPairLiveError.peerUnavailable(peer.lastError ?? "The Iroh fabric failed.")
             }
             if !peer.endpointID.isEmpty, !requireTicket || !peer.ticket.isEmpty {

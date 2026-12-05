@@ -195,6 +195,8 @@ struct MacWorkspaceHomeView: View {
             }
             .padding(.top, 4)
 
+            MacPairingCenterView()
+
             VStack(alignment: .leading, spacing: 6) {
                 Text("Local storage")
                     .font(.subheadline.weight(.medium))
@@ -239,7 +241,7 @@ struct MacWorkspaceHomeView: View {
         VStack(alignment: .leading, spacing: 7) {
             Text("Foreground local host")
                 .font(.subheadline.weight(.semibold))
-            Text("Wanix runs in a Mac-owned WebKit runtime using the bundled desktop shell. Pairing, remote-device control, and workspace sync are not wired into this Mac app yet.")
+            Text("Wanix runs in a Mac-owned WebKit runtime using the bundled desktop shell. Device pairing and trust management are available; remote control and workspace sync remain unwired.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

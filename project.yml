@@ -139,6 +139,13 @@ targets:
       - path: AirDesk/Workspace/WorkspaceHost.swift
       - path: AirDesk/Workspace/WorkspaceStore.swift
       - path: AirDesk/Web/LocalAssetServer.swift
+      - path: AirDesk/Security/SecureStorage.swift
+      - path: AirDesk/Identity
+        excludes:
+          - AdPairRelayBridge.swift
+      - path: AirDesk/Fabric/IrohFabricChannel.swift
+      - path: AirDesk/Fabric/IrohFabricConfiguration.swift
+      - path: AirDesk/Fabric/IrohFabricTransport.swift
       - path: AirDesk/Resources/DesktopShell
         type: folder
         buildPhase: resources
@@ -154,6 +161,11 @@ targets:
         CODE_SIGN_ENTITLEMENTS: AirDeskMac/AirDeskMac.entitlements
         OTHER_LDFLAGS: "$(inherited) -framework Network"
         SWIFT_EMIT_LOC_STRINGS: YES
+    dependencies:
+      - package: IrohLib
+        product: IrohLib
+      - package: OpenSSL
+        product: OpenSSL
   AirDeskMacTests:
     type: bundle.unit-test
     platform: macOS

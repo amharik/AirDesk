@@ -24,7 +24,9 @@ enum SecureStorage {
 
         var attributes = query
         attributes[kSecValueData as String] = data
+        #if os(iOS)
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        #endif
         let status = SecItemAdd(attributes as CFDictionary, nil)
         guard status == errSecSuccess else {
             throw StorageError.unexpectedStatus(status)

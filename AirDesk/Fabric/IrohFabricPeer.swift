@@ -483,3 +483,16 @@ final class IrohFabricPeer: ObservableObject {
         transport == nil ? .failed : .ready
     }
 }
+
+extension IrohFabricPeer: AdPairLivePeer {
+    var pairingState: AdPairLivePeerState {
+        switch state {
+        case .stopped: return .stopped
+        case .starting: return .starting
+        case .ready: return .ready
+        case .connecting: return .connecting
+        case .connected: return .connected
+        case .failed: return .failed
+        }
+    }
+}
