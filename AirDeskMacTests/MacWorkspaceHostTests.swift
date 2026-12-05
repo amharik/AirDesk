@@ -192,8 +192,108 @@ final class MacWorkspaceHostTests: XCTestCase {
         XCTAssertTrue(firstLaunch.pairedPeers.isEmpty)
     }
 
+    func testTrustedMacSessionReconnectsAfterHostModelRecreationWithoutGrantingControl() async throws {
+        let identityStore = DeviceIdentityStore(secretStore: InMemoryMacIdentitySecretStore())
+        let registry = try DeviceRegistry(storage: InMemoryMacDeviceRegistryStorage())
+        let reconnectStorage = InMemoryMacReconnectSecretStorage()
+        let reconnectStore = TrustedPeerReconnectStore(storage: reconnectStorage)
+        let hostSeed = Data(repeating: 0x41, count: 32)
+        let hostPeer = MacPairingFabricPeer(identitySeed: hostSeed)
+        let host = MacPairingModel(
+            identityStore: identityStore,
+            registry: registry,
+            peer: hostPeer,
+            reconnectStore: reconnectStore
+        )
+        let controllerIdentity = try DeviceIdentity()
+        let controllerRegistry = try DeviceRegistry(storage: InMemoryMacDeviceRegistryStorage())
+        let controllerPeer = MacPairingFabricPeer(identitySeed: Data(repeating: 0x42, count: 32))
+        let controller = AdPairLiveSession(
+            role: .controller,
+            identity: controllerIdentity,
+            peer: controllerPeer,
+            registry: controllerRegistry,
+            peerDisplayLabel: "Controller"
+        )
+        defer {
+            Task { @MainActor in
+                await hostPeer.stop()
+                await controllerPeer.stop()
+            }
+        }
+
+        host.startPairing()
+        let hostSession = try XCTUnwrap(host.session)
+        try await waitForInvite(host)
+        try await controller.join(code: try XCTUnwrap(host.inviteCode))
+        try await waitForPairing(hostSession, state: .awaitingUserVerification)
+        try await waitForPairing(controller, state: .awaitingUserVerification)
+
+        let hostSAS = try XCTUnwrap(hostSession.shortAuthenticationString)
+        let controllerSAS = try XCTUnwrap(controller.shortAuthenticationString)
+        XCTAssertEqual(hostSAS, controllerSAS)
+        host.confirmTrust(using: hostSAS)
+        _ = try controller.confirmShortAuthenticationString(controllerSAS)
+
+        let record = try XCTUnwrap(registry.peer(deviceId: controllerIdentity.deviceId))
+        XCTAssertEqual(record.trustState, .trusted)
+        XCTAssertTrue(host.isConnected(record))
+        XCTAssertNotNil(try reconnectStore.ticket(
+            deviceId: record.deviceId,
+            expectedEndpointId: try XCTUnwrap(record.endpointId)
+        ))
+        XCTAssertNil(host.pairingError)
+
+        host.stopPairing()
+        XCTAssertTrue(host.isConnected(record), "Stopping invitations should not drop an existing trusted transport.")
+        await hostPeer.stop()
+
+        let restartedPeer = MacPairingFabricPeer(identitySeed: hostSeed)
+        let restartedHost = MacPairingModel(
+            identityStore: identityStore,
+            registry: registry,
+            peer: restartedPeer,
+            reconnectStore: reconnectStore
+        )
+        defer {
+            Task { @MainActor in await restartedPeer.stop() }
+        }
+        try await waitForTrustedConnection(restartedHost, record: record)
+        XCTAssertTrue(restartedHost.isConnected(record))
+        XCTAssertNil(restartedHost.reconnectErrorByDeviceID[record.deviceId])
+    }
+
     func testPairingInviteCanBeRenderedAsMacQRCode() {
         XCTAssertNotNil(MacPairingCenterView.qrImage(for: "ADPAIR1:invite-payload"))
+    }
+
+    private func waitForInvite(_ model: MacPairingModel, timeout: TimeInterval = 30) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if model.inviteCode != nil { return }
+            if case .failed(let message) = model.pairingState {
+                throw MacPairingTestError.failed(message)
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        throw MacPairingTestError.timedOut
+    }
+
+    private func waitForTrustedConnection(
+        _ model: MacPairingModel,
+        record: PairedPeerRecord,
+        timeout: TimeInterval = 30
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if model.isConnected(record) { return }
+            if let error = model.reconnectErrorByDeviceID[record.deviceId],
+               !model.reconnectingPeerDeviceIDs.contains(record.deviceId) {
+                throw MacPairingTestError.failed(error)
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        throw MacPairingTestError.timedOut
     }
 
     private func waitForPairing(
@@ -247,6 +347,13 @@ private final class InMemoryMacDeviceRegistryStorage: DeviceRegistryStorage {
     func save(_ data: Data) throws { value = data }
 }
 
+private final class InMemoryMacReconnectSecretStorage: TrustedPeerReconnectSecretStorage {
+    private var values: [String: Data] = [:]
+
+    func load(deviceId: String) throws -> Data? { values[deviceId] }
+    func save(_ data: Data, deviceId: String) throws { values[deviceId] = data }
+    func delete(deviceId: String) { values.removeValue(forKey: deviceId) }
+}
 
 private enum MacPairingTestError: Error {
     case failed(String)

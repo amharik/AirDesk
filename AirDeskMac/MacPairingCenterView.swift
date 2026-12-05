@@ -43,7 +43,7 @@ struct MacPairingCenterView: View {
                     }
                     .accessibilityIdentifier("mac-create-pairing-invite")
                     Spacer()
-                    Button("Disable Pairing", role: .destructive) {
+                    Button("Stop Invitations", role: .destructive) {
                         enteredSAS = ""
                         pairing.stopPairing()
                     }
@@ -132,15 +132,40 @@ struct MacPairingCenterView: View {
                                     .lineLimit(1)
                             }
                             Spacer()
-                            Text(trustTitle(record.trustState))
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(record.trustState == .trusted ? Color.green : Color.secondary)
                             if record.trustState == .trusted {
-                                Button("Revoke", role: .destructive) { peerToRevoke = record }
+                                VStack(alignment: .trailing, spacing: 4) {
+                                    Text(pairing.isConnected(record) ? "Trusted · Connected" : "Trusted · Offline")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(pairing.isConnected(record) ? Color.green : Color.secondary)
+                                    Button {
+                                        if pairing.isConnected(record) {
+                                            pairing.disconnect(record)
+                                        } else {
+                                            Task { await pairing.reconnect(record) }
+                                        }
+                                    } label: {
+                                        Text(pairing.isConnected(record) ? "Disconnect" : pairing.reconnectingPeerDeviceIDs.contains(record.deviceId) ? "Connecting…" : "Reconnect")
+                                    }
                                     .buttonStyle(.borderless)
+                                    .disabled(pairing.reconnectingPeerDeviceIDs.contains(record.deviceId))
+                                    if let reconnectError = pairing.reconnectErrorByDeviceID[record.deviceId] {
+                                        Text(reconnectError)
+                                            .font(.caption2)
+                                            .foregroundStyle(.red)
+                                            .multilineTextAlignment(.trailing)
+                                            .frame(maxWidth: 190, alignment: .trailing)
+                                    }
+                                    Button("Revoke", role: .destructive) { peerToRevoke = record }
+                                        .buttonStyle(.borderless)
+                                }
                             } else {
-                                Button("Remove", role: .destructive) { peerToRemove = record }
-                                    .buttonStyle(.borderless)
+                                VStack(alignment: .trailing, spacing: 4) {
+                                    Text(trustTitle(record.trustState))
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    Button("Remove", role: .destructive) { peerToRemove = record }
+                                        .buttonStyle(.borderless)
+                                }
                             }
                         }
                         .padding(.vertical, 6)

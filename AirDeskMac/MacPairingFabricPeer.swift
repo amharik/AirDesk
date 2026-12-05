@@ -27,6 +27,7 @@ final class MacPairingFabricPeer: ObservableObject, AdPairLivePeer {
     @Published private(set) var endpointID = ""
     @Published private(set) var ticket = ""
     @Published private(set) var remoteEndpointID: String?
+    @Published private(set) var connectedEndpointIDs: Set<String> = []
     @Published private(set) var lastError: String?
 
     var pairingState: AdPairLivePeerState {
@@ -106,6 +107,7 @@ final class MacPairingFabricPeer: ObservableObject, AdPairLivePeer {
         pairingSendTokens.removeAll()
         connections.values.forEach { $0.close() }
         connections.removeAll()
+        connectedEndpointIDs = []
         activeRemoteID = nil
         pairingRemoteID = nil
         remoteEndpointID = nil
@@ -138,15 +140,26 @@ final class MacPairingFabricPeer: ObservableObject, AdPairLivePeer {
         }
     }
 
+    func isConnected(to endpointID: String) -> Bool {
+        connections[endpointID] != nil
+    }
+
     func disconnect(from endpointID: String) {
         guard let connection = connections.removeValue(forKey: endpointID) else { return }
         receiveTasks.removeValue(forKey: endpointID)?.cancel()
         cancelPairingSends(for: endpointID)
         connection.close()
+        connectedEndpointIDs.remove(endpointID)
         if activeRemoteID == endpointID { activeRemoteID = connections.keys.sorted().first }
         if pairingRemoteID == endpointID { pairingRemoteID = nil }
         remoteEndpointID = activeRemoteID
         state = connections.isEmpty ? (transport == nil ? .stopped : .ready) : .connected
+    }
+
+    func retainConnections(to endpointIDs: Set<String>) {
+        for remoteID in Array(connections.keys) where !endpointIDs.contains(remoteID) {
+            disconnect(from: remoteID)
+        }
     }
 
     func sendPairing(_ payload: Data) -> Bool {
@@ -181,6 +194,7 @@ final class MacPairingFabricPeer: ObservableObject, AdPairLivePeer {
     private func adopt(_ connection: IrohFabricConnection) {
         let remoteID = connection.remoteEndpointID
         connections[remoteID] = connection
+        connectedEndpointIDs.insert(remoteID)
         if activeRemoteID == nil { activeRemoteID = remoteID }
         remoteEndpointID = activeRemoteID
         state = .connected
@@ -208,6 +222,7 @@ final class MacPairingFabricPeer: ObservableObject, AdPairLivePeer {
 
     private func connectionEnded(_ remoteID: String) {
         guard connections.removeValue(forKey: remoteID) != nil else { return }
+        connectedEndpointIDs.remove(remoteID)
         receiveTasks.removeValue(forKey: remoteID)?.cancel()
         cancelPairingSends(for: remoteID)
         if activeRemoteID == remoteID { activeRemoteID = connections.keys.sorted().first }

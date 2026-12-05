@@ -12,7 +12,11 @@ protocol TrustedPeerReconnectSecretStorage {
 }
 
 struct KeychainTrustedPeerReconnectSecretStorage: TrustedPeerReconnectSecretStorage {
-    private let service = "com.airdesk.ios.fabric.trusted-peer"
+    private let service: String
+
+    init(service: String = "com.airdesk.ios.fabric.trusted-peer") {
+        self.service = service
+    }
 
     func load(deviceId: String) throws -> Data? {
         try SecureStorage.load(service: service, account: deviceId)

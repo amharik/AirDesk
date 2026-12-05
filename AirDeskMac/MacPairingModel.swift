@@ -11,8 +11,12 @@ final class MacPairingModel: ObservableObject {
     @Published private(set) var pairingError: String?
     @Published private(set) var deviceId: String?
     @Published private(set) var pairedPeers: [PairedPeerRecord] = []
+    @Published private(set) var connectedPeerDeviceIDs: Set<String> = []
+    @Published private(set) var reconnectingPeerDeviceIDs: Set<String> = []
+    @Published private(set) var reconnectErrorByDeviceID: [String: String] = [:]
 
     private let identityStore: DeviceIdentityStore
+    private let reconnectStore: TrustedPeerReconnectStore
     private(set) var registry: DeviceRegistry?
     private(set) var peer: MacPairingFabricPeer?
     private(set) var session: AdPairLiveSession?
@@ -21,7 +25,8 @@ final class MacPairingModel: ObservableObject {
     init(
         identityStore: DeviceIdentityStore? = nil,
         registry: DeviceRegistry? = nil,
-        peer: MacPairingFabricPeer? = nil
+        peer: MacPairingFabricPeer? = nil,
+        reconnectStore: TrustedPeerReconnectStore? = nil
     ) {
         let identityStore = identityStore ?? DeviceIdentityStore(
             secretStore: KeychainDeviceIdentitySecretStore(
@@ -30,6 +35,11 @@ final class MacPairingModel: ObservableObject {
             )
         )
         self.identityStore = identityStore
+        self.reconnectStore = reconnectStore ?? TrustedPeerReconnectStore(
+            storage: KeychainTrustedPeerReconnectSecretStorage(
+                service: "com.airdesk.mac.fabric.trusted-peer"
+            )
+        )
 
         do {
             let identity = try identityStore.loadOrCreate()
@@ -72,6 +82,17 @@ final class MacPairingModel: ObservableObject {
             peer.$state
                 .sink { [weak self] state in self?.transportState = state }
                 .store(in: &cancellables)
+            peer.$connectedEndpointIDs
+                .sink { [weak self] _ in self?.refreshConnectedPeers() }
+                .store(in: &cancellables)
+
+            refreshConnectedPeers()
+            if registry.peers.contains(where: { $0.trustState == .trusted }) {
+                Task { @MainActor [weak self] in
+                    await Task.yield()
+                    await self?.reconnectTrustedPeers()
+                }
+            }
         } catch {
             setupError = error.localizedDescription
         }
@@ -102,6 +123,11 @@ final class MacPairingModel: ObservableObject {
     func stopPairing() {
         session?.cancel()
         pairingError = nil
+        let trustedEndpointIDs = Set((registry?.peers ?? []).compactMap { record in
+            record.trustState == .trusted ? record.endpointId : nil
+        })
+        peer?.retainConnections(to: trustedEndpointIDs)
+        guard trustedEndpointIDs.isEmpty else { return }
         Task { @MainActor [weak self] in
             await self?.peer?.stop()
         }
@@ -109,13 +135,88 @@ final class MacPairingModel: ObservableObject {
 
     func confirmTrust(using enteredCode: String) {
         guard let session else { return }
+        let deviceId = session.peerDeviceId
+        let endpointID = session.remoteEndpointID
+        let ticket = session.peerEndpointTicket
         do {
             _ = try session.confirmShortAuthenticationString(enteredCode)
             pairingError = nil
+            guard let deviceId,
+                  let endpointID,
+                  let record = registry?.peer(deviceId: deviceId),
+                  record.trustState == .trusted,
+                  record.endpointId == endpointID else {
+                pairingError = "Device trust was saved, but its endpoint could not be matched for reconnection."
+                refreshPairedPeers()
+                return
+            }
+            guard let ticket else {
+                pairingError = "Device trust was saved, but no reconnect ticket was provided. Pair again to restore reconnection."
+                refreshPairedPeers()
+                return
+            }
+            do {
+                try reconnectStore.save(ticket: ticket, deviceId: deviceId, endpointId: endpointID)
+            } catch {
+                pairingError = "Device trust was saved, but reconnect information could not be stored: \(error.localizedDescription)"
+            }
             refreshPairedPeers()
         } catch {
             pairingError = error.localizedDescription
         }
+    }
+
+    func reconnect(_ record: PairedPeerRecord) async {
+        guard let peer,
+              let currentRecord = registry?.peer(deviceId: record.deviceId),
+              currentRecord.trustState == .trusted,
+              let endpointID = currentRecord.endpointId,
+              !endpointID.isEmpty else { return }
+        guard !peer.isConnected(to: endpointID) else {
+            reconnectErrorByDeviceID.removeValue(forKey: record.deviceId)
+            refreshConnectedPeers()
+            return
+        }
+        guard !reconnectingPeerDeviceIDs.contains(record.deviceId) else { return }
+
+        reconnectingPeerDeviceIDs.insert(record.deviceId)
+        reconnectErrorByDeviceID.removeValue(forKey: record.deviceId)
+        defer {
+            reconnectingPeerDeviceIDs.remove(record.deviceId)
+            refreshConnectedPeers()
+        }
+
+        do {
+            guard let ticket = try reconnectStore.ticket(
+                deviceId: record.deviceId,
+                expectedEndpointId: endpointID
+            ) else {
+                reconnectErrorByDeviceID[record.deviceId] = "No saved reconnect ticket. Pair this device again to refresh it."
+                return
+            }
+            await peer.start(relayPolicy: .directOnly)
+            guard peer.state == .ready || peer.state == .connected else {
+                reconnectErrorByDeviceID[record.deviceId] = peer.lastError ?? "The direct Iroh endpoint could not start."
+                return
+            }
+            guard registry?.isTrusted(deviceId: record.deviceId) == true else { return }
+            try await peer.connect(to: ticket, expectedEndpointID: endpointID)
+            guard registry?.isTrusted(deviceId: record.deviceId) == true else {
+                peer.disconnect(from: endpointID)
+                return
+            }
+            reconnectErrorByDeviceID.removeValue(forKey: record.deviceId)
+        } catch {
+            reconnectErrorByDeviceID[record.deviceId] = error.localizedDescription
+        }
+    }
+
+    func disconnect(_ record: PairedPeerRecord) {
+        if let endpointID = record.endpointId {
+            peer?.disconnect(from: endpointID)
+        }
+        reconnectErrorByDeviceID.removeValue(forKey: record.deviceId)
+        refreshConnectedPeers()
     }
 
     func revoke(_ record: PairedPeerRecord) {
@@ -124,9 +225,11 @@ final class MacPairingModel: ObservableObject {
                 deviceId: record.deviceId,
                 reason: "Revoked from the Mac workspace host"
             )
-            if let endpointId = record.endpointId {
-                peer?.disconnect(from: endpointId)
+            reconnectStore.remove(deviceId: record.deviceId)
+            if let endpointID = record.endpointId {
+                peer?.disconnect(from: endpointID)
             }
+            reconnectErrorByDeviceID.removeValue(forKey: record.deviceId)
             refreshPairedPeers()
         } catch {
             pairingError = error.localizedDescription
@@ -136,13 +239,52 @@ final class MacPairingModel: ObservableObject {
     func remove(_ record: PairedPeerRecord) {
         do {
             try registry?.remove(deviceId: record.deviceId)
+            reconnectStore.remove(deviceId: record.deviceId)
+            if let endpointID = record.endpointId {
+                peer?.disconnect(from: endpointID)
+            }
+            reconnectErrorByDeviceID.removeValue(forKey: record.deviceId)
             refreshPairedPeers()
         } catch {
             pairingError = error.localizedDescription
         }
     }
 
+    func isConnected(_ record: PairedPeerRecord) -> Bool {
+        connectedPeerDeviceIDs.contains(record.deviceId)
+    }
+
+    private func reconnectTrustedPeers() async {
+        guard let peer else { return }
+        let trustedPeers = (registry?.peers ?? []).filter { $0.trustState == .trusted }
+        guard !trustedPeers.isEmpty else { return }
+
+        await peer.start(relayPolicy: .directOnly)
+        guard peer.state == .ready || peer.state == .connected else {
+            let message = peer.lastError ?? "The direct Iroh endpoint could not start."
+            for record in trustedPeers {
+                reconnectErrorByDeviceID[record.deviceId] = message
+            }
+            return
+        }
+        for record in trustedPeers {
+            guard !Task.isCancelled else { return }
+            await reconnect(record)
+        }
+    }
+
     private func refreshPairedPeers() {
         pairedPeers = registry?.peers ?? []
+        refreshConnectedPeers()
+    }
+
+    private func refreshConnectedPeers() {
+        let connectedEndpointIDs = peer?.connectedEndpointIDs ?? []
+        connectedPeerDeviceIDs = Set((registry?.peers ?? []).compactMap { record in
+            guard record.trustState == .trusted,
+                  let endpointID = record.endpointId,
+                  connectedEndpointIDs.contains(endpointID) else { return nil }
+            return record.deviceId
+        })
     }
 }
