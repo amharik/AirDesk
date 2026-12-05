@@ -1,8 +1,8 @@
 # Product roadmap
 
-This roadmap follows the revised architecture blueprint. Dates are intentionally omitted until the preceding release gates pass.
+This roadmap follows the revised architecture blueprint. Dates are intentionally omitted until the relevant release gates pass.
 
-> **Research-first amendment (2026-11-04):** The product release sequence is paused while the universal compute fabric is evaluated. The active track is `docs/planning/universal-compute-fabric-research.md`; this roadmap resumes only after the R6 architecture decision.
+> **Parallel-delivery amendment (2026-12-02):** Product work and universal-compute-fabric research proceed in parallel. Evidence gates apply per feature/provider/platform; R6 is the broad architecture checkpoint, not a global implementation blocker. Security, privacy, authority, recovery, and licensing gates remain mandatory.
 
 ## Release 1 — Stable personal workspace
 

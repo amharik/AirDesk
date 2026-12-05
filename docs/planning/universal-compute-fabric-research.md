@@ -1,23 +1,22 @@
 # Universal Compute Fabric Research Plan
 
-- **Status:** Active — research-first; no product-release commitment
-- **Date:** 2026-11-04
-- **Scope:** Validate or reject the 100x universal compute fabric before committing product sequencing or implementation
-- **Active checkout:** `/tmp/opencode/AirDesk`
-- **Supersedes:** The active execution order in `workspace-fabric-plan.md` and `release-roadmap.md` only until the R6 decision gate
+- **Status:** Active — product implementation and fabric research proceed in parallel
+- **Date:** 2026-12-02
+- **Scope:** Reduce uncertainty in the universal compute fabric while shipping bounded, evidence-backed workspace slices
+- **Supersedes:** No product roadmap. This plan governs admission and exposure of research candidates; it does not suspend implementation on accepted architecture.
 - **Related:** ADR-003, ADR-004, ADR-006, ADR-010, ADR-013, ADR-016, ADR-017, ADR-020, `docs/architecture/device-fabric.md`, `docs/architecture/runtime-architecture.md`, `fabric-research-baseline.md`, `docs/research/dependency-prescreen.md`
 
 ## 1. Decision
 
-The selected direction is the **universal compute fabric first**, as a **100x research program**, with no product release deadline.
+The selected direction is **parallel product delivery and fabric research**. A useful local-first workspace and a small cross-device walking slice may ship incrementally while R1–R6 research continues.
 
 This means:
 
-- The active work is evidence gathering, not Release 1–5 feature sequencing.
-- The existing workspace, host, input, runtime-provider and protocol work remains the baseline to test against.
-- Research prototypes are governed by ADR-003 `Spike` status and must not leak into production paths.
-- Product principles remain promotion gates. “No premature distribution” still applies to shipped features; it does not prohibit isolated research spikes.
-- No proposed ADR is promoted, and no new production dependency is admitted, until the R6 decision gate.
+- The existing workspace, host, input, runtime-provider and protocol work remains the product baseline and the research subject.
+- R6 is the architecture checkpoint for the broad fabric thesis, not a global prerequisite for unrelated work or features built on accepted decisions.
+- Every candidate is gated independently by its risk and advertised platform scope. A failed or incomplete candidate narrows that feature's availability; it does not freeze the roadmap.
+- Research prototypes remain isolated until they satisfy the trial/preview/release gates below. Passing a research gate does not automatically promote an ADR or justify a general-availability claim.
+- Security, authorization, privacy, data integrity, licensing and truthful recovery remain hard gates; “permissive” means parallel and incremental, not waiving those protections.
 
 “100x” here means a qualitative capability jump, not a claim that every component must be 100 times faster. The research program must prove a coherent fabric, not a collection of benchmarks.
 
@@ -126,7 +125,7 @@ Measure:
 - CPU, battery, binary size and dependency/license cost;
 - WKWebView and browser support.
 
-Gate: choose a primary direct-path candidate, a documented fallback and the conditions under which relay work would be justified. Do not ship a transport dependency from this phase.
+Gate: record a reproducible candidate result, supported-platform matrix, failure behavior, dependency/license review and rollback path. A candidate may enter an opt-in internal trial on the platforms where it passes; broad rollout still requires the relevant release gates. A transport result does not block unrelated local-workspace or established-Iroh work.
 
 ### R2 — State and authority bake-off (2–3 weeks)
 
@@ -139,7 +138,7 @@ Candidates:
 
 Build a conflict corpus covering offline edits, host handoff, force takeover, revocation, schema skew, duplicate delivery, partial writes and corrupted journals.
 
-Gate: select a state model that preserves authority, recovery truthfulness and manual resolution where automatic merge is unsafe. Reject CRDT-everything if it cannot pass the corpus.
+Gate: use the corpus to establish which state operations are safe to merge automatically and which require manual resolution. Continue local persistence and single-writer product work independently. No sync trial may acknowledge a change that can be silently lost, violate host authority or bypass revocation; CRDT-everything remains rejected unless it meets those invariants.
 
 ### R3 — Execution placement and remote namespaces (3–4 weeks)
 
@@ -151,7 +150,7 @@ Experiments:
 - provider loss and circuit-breaker behavior;
 - resource references and quotas.
 
-Gate: demonstrate one workload executing remotely with explicit placement, visible observed state and no workspace-authority leak.
+Gate: an opt-in remote-execution trial requires explicit placement, visible observed state, scoped authorization, quotas and typed provider-loss recovery. Keep the feature limited to proven provider/platform pairs; this result does not gate local execution or the Mac-host/iOS-and-Android-controller product slice.
 
 ### R4 — Checkpoint, restore and cross-ISA research (3–4 weeks)
 
@@ -164,7 +163,7 @@ Experiments:
 - elfconv and CheerpX feasibility, licensing and App Store review;
 - restore fidelity reporting and failed-restore behavior.
 
-Gate: decide whether any checkpoint/migration path is credible beyond cooperative app-level checkpoints. Reject claims that cannot state exactly what was restored or lost.
+Gate: cooperative application checkpoints may be trialed when save/restore is app-owned, recoverable and accurately reported. Transparent process migration stays experimental until fidelity, security and failure recovery are demonstrated; it is not required for the first workspace releases. Never claim a process resumed when only its manifest or transcript was restored.
 
 ### R5 — Remote presentation (3–4 weeks)
 
@@ -175,11 +174,11 @@ Experiments:
 - macOS ScreenCaptureKit host agent feasibility;
 - window identity, input release, reattach and codec fallback.
 
-Gate: show one remote application behaving as a first-class window, or reject the path and keep remote work terminal-only.
+Gate: remote-window backends remain optional, per-provider experiments. Enable a backend only for a named, tested workload with correct window identity, input release, reconnect behavior and license/distribution boundaries. If it fails, defer that backend without blocking remote terminal use or the local desktop.
 
 ### R6 — Integrated walking skeleton and architecture decision (3–4 weeks)
 
-Build a research-only skeleton that demonstrates:
+Build an integrated walking skeleton from reusable product code where each component has passed its own preview gate. Keep experimental candidates behind flags and outside the default path until qualified. Demonstrate:
 
 - two devices;
 - one workspace identity;
@@ -191,11 +190,22 @@ Build a research-only skeleton that demonstrates:
 
 Decision output:
 
-- **Adopt:** update the ADR set and product roadmap, then begin implementation.
-- **Hybrid:** keep the local workspace and adopt only proven fabric pieces.
-- **Stop:** document why the 100x fabric is not viable and return to the product wedge with the evidence.
+- **Adopt:** update ADRs and roadmap, then expand only the components with sufficient evidence.
+- **Hybrid:** keep the local-first workspace as the product center and adopt proven fabric pieces incrementally.
+- **Stop:** document the rejected hypotheses, preserve useful local/product work, and focus investment on the product wedge.
 
-No production rewrite begins before this decision.
+R6 chooses adopt, hybrid or stop for the broad fabric direction and updates the architecture/roadmap. It does not gate independently qualified product slices, and it is not permission for a big-bang rewrite.
+
+### Progressive evidence gates
+
+Apply gates to each feature/provider/platform combination, not to the repository as a whole:
+
+1. **Spike:** isolated experiment; no default product dependency or user-data authority.
+2. **Opt-in trial:** internal/flagged use after one reproducible scenario, typed failure behavior, explicit rollback, candidate provenance/license review, threat-model review for new trust boundaries, and no unresolved data-loss/security issue. Platform scope stays limited to tested combinations.
+3. **Preview:** end-to-end integration with contract/conformance coverage, real-device evidence for each advertised device role, failure/reconnect testing, accessibility basics, and an explicit support/limitations statement.
+4. **General release:** full advertised-matrix qualification, security/privacy and permission review, recovery/data-integrity evidence, performance/battery budgets, accessibility, distribution/license compliance, and supportable diagnostics.
+
+A feature may advance independently; an open research question holds only the feature or platform it affects. Security, authorization, privacy, workspace integrity, revocation, and licensing are non-waivable gates at every exposure level.
 
 ## 7. Measurement protocol
 
@@ -216,14 +226,14 @@ Do not compare results across devices, simulators and physical networks as if th
 
 ## 8. Dependency and security rules
 
-- Every candidate dependency starts as `Spike` under ADR-003.
-- No research spike may add executable runtime code to the shipping bundle.
-- Record SPDX license, source pin, build recipe and distribution boundary before Trial.
-- GPL components that cannot be linked into the client remain server-side only.
+- Candidate dependencies start as `Spike` under ADR-003 and remain isolated from default production paths.
+- An opt-in internal `Trial` may proceed before R6 after recording the pinned source/version, SPDX license, build recipe, distribution boundary, security/threat-model delta, supported platforms, rollback/kill switch, and scenario evidence. A trial can be platform-limited and must not silently become the default.
+- A beta or general release requires the relevant feature-specific privacy, security, permission, recovery, accessibility, performance, and distribution gates; unrelated open research questions do not block it.
+- GPL components that cannot be linked into the client remain server-side only; no license obligation is waived for convenience.
 - Remote execution and remote windowing require explicit capability leases and input release on disconnect.
 - No plaintext transport outside loopback.
 - Pairing, host handoff, relay and remote-window credentials require a threat-model update before Trial.
-- Browser endpoints remain loopback-only unless a later authorization decision changes the topology.
+- Browser endpoints remain loopback-only unless a separate topology/security authorization changes that boundary.
 
 ## 9. Work breakdown
 
@@ -246,4 +256,4 @@ The research track is complete only when:
 - the scenario corpus has pass/fail results on the supported matrix;
 - candidate dependencies have license, size, platform and exit-strategy records;
 - the R6 decision names the architecture to adopt, the pieces to defer and the pieces to stop;
-- the result is recorded in the ADR set and roadmap before product implementation resumes.
+- the result is recorded in the ADR set and roadmap before the next broad architecture commitment; product work already passing its feature-specific evidence gate continues in parallel.

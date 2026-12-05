@@ -6,7 +6,7 @@
 - **Tracker:** `milestones.md`
 - **Related:** ADR-001 through ADR-020
 
-> **Research-first amendment (2026-11-04):** The active execution track is the universal compute fabric research program in `universal-compute-fabric-research.md`. This document remains the product architecture baseline, but Release 1–5 sequencing is paused until the R6 architecture decision gate. Research spikes do not promote ADRs or production dependencies.
+> **Parallel-delivery amendment (2026-12-02):** Product implementation and universal compute fabric research proceed in parallel. This document remains the product architecture baseline; research evidence gates affected features/platforms independently, and R6 is not a global stop. Research spikes remain isolated until they satisfy the progressive evidence policy in `universal-compute-fabric-research.md`.
 
 ## 1. Decision summary
 

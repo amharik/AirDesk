@@ -8,9 +8,9 @@ The architecture is workspace-centric: the workspace is a persistent logical env
 
 ## Status
 
-AirDesk is in active development. It builds and runs on iOS and iPadOS 17+, and the current input, desktop, terminal, and display paths are implemented. It is **not yet App Store-ready**: ADR-007 is still Proposed and the remaining Cast, external-display, performance, and distribution gates must pass first.
+AirDesk is in active development. It builds and runs on iOS and iPadOS 17+, and the current input, desktop, terminal, and display paths are implemented. It is **not yet App Store-ready**: ADR-007 is accepted, while Cast, external-display, performance, device, and distribution qualification gates remain open.
 
-The active execution track is **research-first**: validate or reject the universal compute fabric before resuming product release sequencing. See the [universal compute fabric research plan](docs/planning/universal-compute-fabric-research.md). The prior five-release sequence is paused until that program's R6 decision; it remains documented in the [release roadmap](docs/planning/release-roadmap.md). On 2026-11-06 the user also directed foundational implementation of Android, identity, ADFP, browser-endpoint, sync/collaboration and remote-placement work; those changes remain behind their proposed ADRs and do not complete Release 2–5 qualification.
+Product delivery and universal-compute-fabric research now proceed in parallel. Research evidence gates each affected feature and platform rather than pausing all product work until R6; R6 remains the decision point for broad fabric adoption. See the [research plan](docs/planning/universal-compute-fabric-research.md), [cross-platform workspace plan](docs/planning/cross-platform-workspace-plan.md), and [release roadmap](docs/planning/release-roadmap.md).
 
 The target runtime baseline is WASI 0.2 worlds; WASI 0.3 is an evaluation target and WASIX is a vendor extension. WebTransport is a qualified optional browser transport, not a requirement. Browser endpoints use a single-threaded Wanix profile unless `SharedArrayBuffer` isolation is available.
 

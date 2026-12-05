@@ -1,9 +1,9 @@
 # AirDesk implementation milestones
 
 Status: active
-Last updated: 2026-11-11
+Last updated: 2026-12-02
 
-This file is the implementation tracker. `docs/adr/README.md` remains authoritative for decision status. This file tracks execution order, acceptance criteria and current progress. Update it whenever a work item changes state.
+This file is the implementation tracker. `docs/ADR.md` remains authoritative for decision status. This file tracks execution order, acceptance criteria and current progress. Update it whenever a work item changes state.
 
 ## Status legend
 
@@ -16,11 +16,11 @@ This file is the implementation tracker. `docs/adr/README.md` remains authoritat
 
 ## Current focus
 
-- Milestone: `M4–M7` foundational implementation resumed under user direction on 2026-11-06, with `M8` research still active as the architecture gate
-- Track: `100x research first` remains authoritative; product release sequencing is still paused until the R6 decision gate, but the user explicitly directed implementation of Android, identity, protocol, browser-endpoint, sync/collaboration and remote-placement foundations
+- Milestone: Cross-platform workspace vertical slice — native macOS host with iOS and Android controller clients; see `docs/planning/cross-platform-workspace-plan.md`
+- Track: Product implementation and universal-compute-fabric research proceed in parallel under feature-specific evidence gates; R6 is the broad architecture checkpoint, not a global blocker
 - Work item: the Android controller/display baseline builds and passes its unit/lint gates; ADFP now has a typed control header, additive fabric payload union, and the typed resource RPC surface (`ResourceOpCode` 100–115, attach/stat/walk/read/write/mknod/remove/rename/chmod/truncate/wstat) with generated Swift, TypeScript, Rust and Kotlin bindings; iOS and browser use Ed25519 with P-256 fallback while Android uses P-256, and all three have local registries, revocation propagation and pairing-offer validation; the browser has the AD-PAIR-1 canonical transcript, signature/binding checks, SAS and HKDF key schedule, plus an interactive RFC 9383 P-256 SPAKE2+ session validated against the RFC vector; iOS has a local device-capability catalog; the loopback browser endpoint host service, bundled display page with a single-threaded profile, generation-safe reconnect takeover and one-second view-only JPEG surface streaming, workspace host handoff/degraded mode, sync/merge/envelope and conflict corpus, matching browser/iOS AES-GCM sync envelopes with an Iroh `.sync` reliable channel, a persistent per-sender outbox/replay session, a native LWW/append-log/manual merge engine with manifest-to-host application, keychain-backed runtime wiring, the browser-compatible AD-PAIR-1 key schedule, native RFC 9383 SPAKE2+ over an isolated audited OpenSSL P-256 adapter, browser-compatible native scrypt registration, a native AD-PAIR-1 transcript/signature/session-key fixture, native QR/PIN challenge envelopes, a headless initiator/responder pairing coordinator and live PIN/QR pairing over a dedicated Iroh `.pairing` channel with SAS-gated activation, pending-until-SAS registry trust and Settings revoke/remove actions, collaboration roles/audit and remote-placement selection have tested foundations. The browser also has TLS exporter and DTLS certificate-hash binding helpers, COSE_Sign1 capability grant issuance/verification, bounded delegation attenuation, scoped leases, `cnf` proof-of-possession, signed monotonic revocation snapshots, provider-side request authorization, and grant/lease invalidation from distributed revocation snapshots. browser signaling transport integration, production revocation transport and native invocation enforcement, real network transports and remote execution remain unimplemented
 - Latest: Android now has native direct pairing over Iroh with an in-app QR scanner, QR-image host display, six-digit PIN host/controller entry and SAS confirmation; Puter has been removed from the runtime model, provider registry, surface loading, Pro copy, tests and bundled configuration.
-- Next: repeat T3/S2 and install the Android APK when physical signing/hardware is available; wire browser exporter/DTLS certificate binding helpers into a real pairing transport before claiming cross-platform pairing; distribute pairing transport keys automatically instead of requiring both users to activate sync; wire native root-issuer policy, revocation distribution and remote execution; do not promote research spikes or proposed ADRs
+- Next: add a native macOS host target; qualify the live iOS↔Mac persistent-workspace journey, then Android↔Mac on physical devices; keep browser/Cast/remote-windowing outside the first vertical slice. Advance each feature only through its applicable evidence tier.
 - Retained implementation state: `M0-03`, `RT-02`, `RT-03`, `RT-05`, `RT-06`, `APP-02`, `APP-05`, `IN-01`, `IN-04`, `IN-06`, `IN-07`, `INPUT-01`, `CAP-01`, `ID-03`, `PROTO-02`, `END-01`, `END-02`, `END-03`, `END-04`, `DISP-02` and `IN-02` are complete; `RT-04` is blocked on a native execution engine/package decision
 
 ## Verification status

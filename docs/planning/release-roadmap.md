@@ -2,7 +2,7 @@
 
 This is the implementation roadmap. Product scope is summarized in `docs/product/product-roadmap.md`.
 
-> **Research-first amendment (2026-11-04):** Release sequencing below is paused while the universal compute fabric is evaluated. The active track is `universal-compute-fabric-research.md`; implementation resumes only after the R6 adopt/hybrid/stop decision.
+> **Parallel-delivery amendment (2026-12-02):** Product work and the universal compute fabric research track proceed in parallel. Evidence gates apply per feature/provider/platform; R6 is the broad architecture checkpoint, not a global implementation blocker. Security, privacy, authority, recovery, and licensing gates remain mandatory.
 
 ## Release 1 — Stable personal workspace
 

@@ -1,6 +1,6 @@
 # AirDesk 100x/1000x Masterplan — Execution Breakdown
 
-- **Status:** Planning only — no implementation commitment and no ADR promotion
+- **Status:** Active execution reference — bounded implementation may proceed under feature-specific evidence gates; broad architecture commitments remain subject to R6
 - **Date:** 2026-11-11
 - **Baseline:** `dev` at `4a12420`, plus the verified P5-03 iOS client decode/frame pacing path
 - **Input:** User-supplied 100x product / 1000x UX masterplan
