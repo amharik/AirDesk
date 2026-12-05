@@ -6,6 +6,8 @@ on:
     paths:
       - "AirDeskMac/**"
       - "AirDeskMacTests/**"
+      - "AirDesk/Web/LocalAssetServer.swift"
+      - "AirDesk/Resources/DesktopShell/**"
       - "AirDesk/Workspace/WorkspaceHost.swift"
       - "AirDesk/Workspace/WorkspaceManifest.swift"
       - "AirDesk/Workspace/WorkspaceStore.swift"
@@ -17,6 +19,8 @@ on:
     paths:
       - "AirDeskMac/**"
       - "AirDeskMacTests/**"
+      - "AirDesk/Web/LocalAssetServer.swift"
+      - "AirDesk/Resources/DesktopShell/**"
       - "AirDesk/Workspace/WorkspaceHost.swift"
       - "AirDesk/Workspace/WorkspaceManifest.swift"
       - "AirDesk/Workspace/WorkspaceStore.swift"

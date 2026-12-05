@@ -138,6 +138,10 @@ targets:
       - path: AirDesk/Workspace/WorkspaceManifest.swift
       - path: AirDesk/Workspace/WorkspaceHost.swift
       - path: AirDesk/Workspace/WorkspaceStore.swift
+      - path: AirDesk/Web/LocalAssetServer.swift
+      - path: AirDesk/Resources/DesktopShell
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.airdesk.mac
@@ -148,6 +152,7 @@ targets:
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         ENABLE_APP_SANDBOX: YES
         CODE_SIGN_ENTITLEMENTS: AirDeskMac/AirDeskMac.entitlements
+        OTHER_LDFLAGS: "$(inherited) -framework Network"
         SWIFT_EMIT_LOC_STRINGS: YES
   AirDeskMacTests:
     type: bundle.unit-test

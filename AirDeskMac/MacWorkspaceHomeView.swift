@@ -6,45 +6,48 @@ struct MacWorkspaceHomeView: View {
     @State private var workspaceName = "Personal Workspace"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            Divider()
-                .padding(.vertical, 24)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                Divider()
+                    .padding(.vertical, 24)
 
-            if let bootstrapError = model.bootstrapError {
-                ContentUnavailableView(
-                    "Workspace Host Unavailable",
-                    systemImage: "externaldrive.badge.xmark",
-                    description: Text(bootstrapError)
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let workspace = model.workspace {
-                workspaceSummary(workspace)
-            } else {
-                createWorkspaceForm
+                if let bootstrapError = model.bootstrapError {
+                    ContentUnavailableView(
+                        "Workspace Host Unavailable",
+                        systemImage: "externaldrive.badge.xmark",
+                        description: Text(bootstrapError)
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 280)
+                } else if let workspace = model.workspace {
+                    workspaceSummary(workspace)
+                } else {
+                    createWorkspaceForm
+                }
+
+                if let recoveryMessage = model.recoveryMessage {
+                    Label(recoveryMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                        .padding(.top, 18)
+                        .accessibilityIdentifier("workspace-recovery-warning")
+                }
+
+                if let errorMessage = model.errorMessage {
+                    Text(errorMessage)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .padding(.top, 12)
+                        .accessibilityIdentifier("workspace-error")
+                }
+
+                footer
+                    .padding(.top, 24)
             }
-
-            if let recoveryMessage = model.recoveryMessage {
-                Label(recoveryMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                    .padding(.top, 18)
-                    .accessibilityIdentifier("workspace-recovery-warning")
-            }
-
-            if let errorMessage = model.errorMessage {
-                Text(errorMessage)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .padding(.top, 12)
-                    .accessibilityIdentifier("workspace-error")
-            }
-
-            Spacer(minLength: 24)
-            footer
+            .padding(32)
+            .frame(maxWidth: 900, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(32)
-        .frame(maxWidth: 760, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
@@ -89,7 +92,7 @@ struct MacWorkspaceHomeView: View {
             }
             .frame(maxWidth: 560)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 280, alignment: .topLeading)
     }
 
     private func workspaceSummary(_ workspace: WorkspaceManifest) -> some View {
@@ -111,6 +114,71 @@ struct MacWorkspaceHomeView: View {
                 metric(title: "Host epoch", value: "\(workspace.recovery.hostEpoch)")
             }
 
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Label(model.desktopRuntimeState.title, systemImage: runtimeSymbol)
+                        .font(.headline)
+                        .accessibilityIdentifier("desktop-runtime-state")
+                    Spacer()
+                    if model.desktopRuntimeState == .stopped || model.desktopRuntimeState == .failed {
+                        Button(model.desktopRuntimeState == .failed ? "Restart Desktop" : "Start Desktop") {
+                            model.startDesktop()
+                        }
+                        .keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("start-desktop-button")
+                    }
+                    if model.desktopRuntimeState != .stopped {
+                        Button("Stop") {
+                            model.stopDesktop()
+                        }
+                        .accessibilityIdentifier("stop-desktop-button")
+                    }
+                }
+
+                ZStack {
+                    MacWanixRuntimeSurface(runtime: model.runtime)
+                    if model.desktopRuntimeState == .stopped {
+                        ContentUnavailableView(
+                            "Desktop Stopped",
+                            systemImage: "desktopcomputer",
+                            description: Text("Start the foreground Wanix runtime to open this workspace.")
+                        )
+                        .background(Color(nsColor: .windowBackgroundColor))
+                    } else if model.desktopRuntimeState == .failed {
+                        ContentUnavailableView(
+                            "Desktop Failed",
+                            systemImage: "exclamationmark.triangle",
+                            description: Text(model.desktopRuntimeError ?? "Restart the desktop to try again.")
+                        )
+                        .background(Color(nsColor: .windowBackgroundColor))
+                    } else if model.desktopRuntimeState == .starting || model.desktopRuntimeState == .recovering {
+                        ProgressView(model.desktopRuntimeState == .recovering ? "Recovering Wanix…" : "Starting Wanix…")
+                            .padding(18)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+                .frame(height: 440)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary, lineWidth: 1))
+                .accessibilityIdentifier("desktop-runtime-surface")
+
+                if let runtimeError = model.desktopRuntimeError {
+                    Label(runtimeError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier("desktop-runtime-error")
+                }
+                if let runtimeRecoveryMessage = model.runtimeRecoveryMessage {
+                    Text(runtimeRecoveryMessage)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("desktop-runtime-recovery")
+                }
+            }
+            .padding(18)
+            .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 14))
+
             VStack(alignment: .leading, spacing: 6) {
                 Toggle(
                     "Launch AirDesk at login",
@@ -120,7 +188,7 @@ struct MacWorkspaceHomeView: View {
                     )
                 )
                 .accessibilityIdentifier("launch-at-login-toggle")
-                Text("Reopens this local workspace after you sign in. macOS may ask you to approve it in System Settings → General → Login Items.")
+                Text("Reopens this host and restarts the desktop only when its saved desired state is running. macOS may ask you to approve the login item in System Settings → General → Login Items.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -140,10 +208,18 @@ struct MacWorkspaceHomeView: View {
                 model.reopenWorkspace()
             }
             .accessibilityIdentifier("reload-workspace-button")
-
-            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private var runtimeSymbol: String {
+        switch model.desktopRuntimeState {
+        case .stopped: return "stop.circle"
+        case .starting: return "hourglass"
+        case .running: return "checkmark.circle.fill"
+        case .recovering: return "arrow.clockwise.circle"
+        case .failed: return "exclamationmark.triangle.fill"
+        }
     }
 
     private func metric(title: String, value: String) -> some View {
@@ -161,9 +237,9 @@ struct MacWorkspaceHomeView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("Local-only host MVP")
+            Text("Foreground local host")
                 .font(.subheadline.weight(.semibold))
-            Text("Runtime launch, paired-device control, and workspace sync are not wired into this Mac app yet.")
+            Text("Wanix runs in a Mac-owned WebKit runtime using the bundled desktop shell. Pairing, remote-device control, and workspace sync are not wired into this Mac app yet.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -171,5 +247,35 @@ struct MacWorkspaceHomeView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct MacWanixRuntimeSurface: NSViewRepresentable {
+    let runtime: MacWanixRuntime
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(runtime: runtime)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        runtime.attach(to: container)
+        return container
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        runtime.attach(to: nsView)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.runtime.detach(from: nsView)
+    }
+
+    final class Coordinator {
+        let runtime: MacWanixRuntime
+
+        init(runtime: MacWanixRuntime) {
+            self.runtime = runtime
+        }
     }
 }

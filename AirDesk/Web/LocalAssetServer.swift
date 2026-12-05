@@ -48,7 +48,7 @@ final class LocalAssetServer: @unchecked Sendable {
         }
     }
 
-    func start(rootDirectory: URL) throws -> URL {
+    func start(rootDirectory: URL, preferredPort: UInt16? = nil) throws -> URL {
         let root = rootDirectory.standardizedFileURL
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -59,13 +59,27 @@ final class LocalAssetServer: @unchecked Sendable {
         defer { lock.unlock() }
 
         if let baseURL, self.rootDirectory == root {
-            return baseURL
+            if let preferredPort {
+                if baseURL.port == Int(preferredPort) { return baseURL }
+            } else {
+                return baseURL
+            }
         }
         stopLocked()
 
+        let localPort: NWEndpoint.Port
+        if let preferredPort {
+            guard let configuredPort = NWEndpoint.Port(rawValue: preferredPort), preferredPort > 0 else {
+                throw LocalAssetServerError.startFailed("The requested local asset port is invalid.")
+            }
+            localPort = configuredPort
+        } else {
+            localPort = .any
+        }
+
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
-        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: localPort)
         let listener: NWListener
         do {
             listener = try NWListener(using: parameters)

@@ -7,9 +7,9 @@
 
 ## Current platform shape
 
-- **iOS/iPadOS:** The only Apple app target today. It hosts the Wanix desktop and provides touch, keyboard, external-display, pairing and workspace foundations. Its onboarding still presents primarily as a display/controller flow.
+- **iOS/iPadOS:** The native iOS app hosts the Wanix desktop and provides touch, keyboard, external-display, pairing and workspace foundations. Its onboarding still presents primarily as a display/controller flow.
 - **Android:** A separate Compose project with a local WebView desktop, trackpad/input, pairing and SSH foundations. It is not yet a physically qualified workspace client; pairing and workspace surfaces are still development-oriented.
-- **macOS:** There is no Mac app target in `project.yml`; Mac Catalyst is disabled. Mac references in the repository are mostly build/research hosts and platform-gated code. Treat this as a new native macOS app/host, not an existing app to polish.
+- **macOS:** A native `AirDeskMac` app target and CI lane exist, with a durable local workspace home and an in-progress foreground Wanix runtime/shell lifecycle. Mac identity, pairing, remote control and sync are not wired into this target yet; Mac Catalyst remains disabled.
 - **Shared foundation:** Rust `core/`, ADFP fixtures, workspace manifest/host, identity, Iroh channels and persistent-terminal work exist, but platform wiring and live-device evidence are uneven.
 
 ## Product shape
@@ -28,8 +28,8 @@ The first proof journey is: open a workspace on Mac, pair an iOS or Android cont
 
 ### macOS — add the host app
 
-1. Add a native macOS app target and CI build/test lane. Prefer a separate macOS target over enabling Catalyst wholesale: current source uses UIKit/iOS lifecycle assumptions and the project explicitly disables Catalyst.
-2. Host `WorkspaceStore`/`WorkspaceHost`, runtime-provider lifecycle and the existing Wanix desktop/PTY behind a native application lifecycle. Keep the host process and workspace state independent of the window/display session.
+1. Keep the native macOS app target and CI build/test lane; qualify reused packages and APIs for macOS rather than enabling Catalyst wholesale, since current iOS source has UIKit/lifecycle assumptions.
+2. Host `WorkspaceStore`/`WorkspaceHost` and the foreground Wanix WebKit shell behind a native application lifecycle. Keep the runtime owned by the host model rather than a display window; persist desired state and distinguish restart from live-process survival. Extend this into the shared runtime-provider lifecycle and PTY only after the first Mac smoke gate passes.
 3. Add a native workspace/device center for create/open/resume, paired devices, capability requests, session health, recovery details and revoke actions. Start with a foreground host app; background/login launch is a later lifecycle qualification.
 4. Wire device identity, pairing/SAS, Iroh session channels, capability leases and persistent-terminal replay through the shared contracts. Preserve local-only use when the network is absent.
 5. Treat ScreenCaptureKit as an optional, explicit AirDesk-owned-surface presentation provider. Do not require whole-screen capture to ship the first host/controller workflow.
@@ -63,8 +63,8 @@ The first proof journey is: open a workspace on Mac, pair an iOS or Android cont
 
 ### Phase B — Mac host MVP
 
-- Native Mac workspace host, local Wanix/runtime, persistent terminal, identity/pairing, Iroh session transport, scoped capability authorization, diagnostics and recovery UI.
-- Exit when local use survives app/display close and workspace-store recovery; pairing never grants workspace ownership; revoked/expired access fails closed.
+- Native Mac workspace host and foreground bundled Wanix runtime/shell lifecycle are in progress. Persistent terminal, identity/pairing, Iroh sessions and scoped capability authorization remain subsequent integration work.
+- Exit when local use survives display-window close and workspace-store recovery, the app truthfully restarts rather than claiming process survival, pairing never grants workspace ownership, and revoked/expired access fails closed.
 
 ### Phase C — iOS-to-Mac vertical slice
 
