@@ -3,22 +3,19 @@ import SwiftUI
 import UIKit
 
 struct PairingSettingsView: View {
-    enum Role: String, CaseIterable, Identifiable {
-        case host = "This device"
-        case controller = "Another device"
-
-        var id: String { rawValue }
+    enum Role {
+        case host
+        case controller
     }
 
     @EnvironmentObject private var environment: AppEnvironment
+    @EnvironmentObject private var settings: AppSettings
     @StateObject private var hostSession: AdPairLiveSession
     @StateObject private var controllerSession: AdPairLiveSession
-    @State private var role: Role = .host
-    @State private var mode: AdPairCode.Mode = .pin
+    @State private var role: Role?
     @State private var enteredCode = ""
     @State private var isScanningQR = false
     @State private var enteredPin = ""
-    @State private var verificationCode = ""
     @State private var notice: String?
     @State private var errorMessage: String?
     @State private var knownPeers: [PairedPeerRecord] = []
@@ -52,27 +49,26 @@ struct PairingSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Picker("Role", selection: $role) {
-                    ForEach(Role.allCases) { role in
-                        Text(role.rawValue).tag(role)
-                    }
+                Button(action: beginHostFlow) {
+                    Label("Show a QR invite", systemImage: "qrcode")
                 }
-                .pickerStyle(.segmented)
-                .onChange(of: role) { _, _ in
-                    reset()
+                Button(action: beginControllerFlow) {
+                    Label("Scan a QR invite", systemImage: "qrcode.viewfinder")
                 }
             } header: {
-                Text("Pairing role")
+                Text("Connect a device")
             } footer: {
-                Text("Create a code on one device, then enter it on the other. Compare the six-digit verification code on both screens before activating workspace sync.")
+                Text("Show an invite on one device and scan it on the other. Compare the six-digit codes, then confirm with one tap. Trusted devices reconnect automatically when this endpoint is enabled.")
             }
 
-            switch role {
-            case .host:
-                hostSection
-                browserPairingSection
-            case .controller:
-                controllerSection
+            if let role {
+                switch role {
+                case .host:
+                    hostSection
+                    browserPairingSection
+                case .controller:
+                    controllerSection
+                }
             }
 
             knownDevicesSection
@@ -101,8 +97,19 @@ struct PairingSettingsView: View {
         .sheet(isPresented: $isScanningQR) {
             NavigationStack {
                 QRCodeScannerView { code in
-                    enteredCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let scannedCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+                    enteredCode = scannedCode
+                    enteredPin = ""
                     isScanningQR = false
+                    if let parsed = try? AdPairCodec.parse(
+                        scannedCode,
+                        options: AdPairCodeParseOptions(
+                            now: Date(),
+                            localDeviceId: environment.identity?.deviceId
+                        )
+                    ), parsed.mode == .qrSecret {
+                        Task { await join(code: scannedCode) }
+                    }
                 }
                 .ignoresSafeArea()
                 .navigationTitle("Scan Pairing Code")
@@ -205,40 +212,8 @@ struct PairingSettingsView: View {
 
     @ViewBuilder
     private var hostSection: some View {
-        Section {
-            Picker("Code type", selection: $mode) {
-                Text("PIN").tag(AdPairCode.Mode.pin)
-                Text("QR secret").tag(AdPairCode.Mode.qrSecret)
-            }
-            .pickerStyle(.segmented)
-
-            Button {
-                Task { await startHost() }
-            } label: {
-                Label("Create pairing code", systemImage: "qrcode")
-            }
-            .disabled(hostSession.state != .idle)
-        } header: {
-            Text("Create code")
-        } footer: {
-            Text("The QR code contains a short-lived secret and connection ticket, never this device's private key.")
-        }
-
         if let code = hostSession.code {
             Section {
-                if let pin = hostSession.pin {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("PIN")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(ADTheme.textTertiary)
-                        Text(pin)
-                            .font(.system(size: 34, weight: .bold, design: .monospaced))
-                            .tracking(6)
-                            .textSelection(.enabled)
-                    }
-                    .padding(.vertical, 6)
-                }
-
                 if let image = qrImage(code) {
                     HStack {
                         Spacer()
@@ -253,23 +228,26 @@ struct PairingSettingsView: View {
                         Spacer()
                     }
                 }
-
-                Text(code)
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(ADTheme.textTertiary)
-                    .lineLimit(4)
-                    .textSelection(.enabled)
-
-                Button {
-                    UIPasteboard.general.string = code
-                    notice = "Pairing code copied."
-                } label: {
-                    Label("Copy pairing code", systemImage: "doc.on.doc")
+                Text("Scan this short-lived invite with the other device.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(ADTheme.textSecondary)
+                DisclosureGroup("Can't scan? Copy invite") {
+                    Text(code)
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(ADTheme.textTertiary)
+                        .lineLimit(4)
+                        .textSelection(.enabled)
+                    Button {
+                        UIPasteboard.general.string = code
+                        notice = "Pairing invite copied."
+                    } label: {
+                        Label("Copy pairing invite", systemImage: "doc.on.doc")
+                    }
                 }
             } header: {
-                Text("Share this code")
+                Text("Share invite")
             } footer: {
-                Text("Keep this code private until the other device joins. It expires automatically.")
+                Text("The invite expires automatically and contains no private device key.")
             }
         }
 
@@ -350,14 +328,10 @@ struct PairingSettingsView: View {
             }
             .padding(.vertical, 4)
 
-            TextField("Enter verification code", text: $verificationCode)
-                .keyboardType(.numberPad)
-                .font(.system(size: 18, design: .monospaced))
-
             Button {
-                confirmBrowserBridge(bridge)
+                confirmBrowserBridge(bridge, displayedCode: sas)
             } label: {
-                Label("Confirm browser pairing", systemImage: "checkmark.shield")
+                Label("Codes match — trust browser", systemImage: "checkmark.shield")
             }
         }
 
@@ -374,19 +348,18 @@ struct PairingSettingsView: View {
         errorMessage = nil
         verificationCode = ""
         do {
-            try environment.activateBrowserPairingRelay(mode: mode)
+            try environment.activateBrowserPairingRelay(mode: .qrSecret)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private func confirmBrowserBridge(_ bridge: AdPairRelayBridge) {
+    private func confirmBrowserBridge(_ bridge: AdPairRelayBridge, displayedCode: String) {
         notice = nil
         errorMessage = nil
         do {
-            _ = try bridge.confirmShortAuthenticationString(verificationCode)
-            notice = "Browser pairing verified. The browser peer is now trusted."
-            verificationCode = ""
+            _ = try bridge.confirmShortAuthenticationString(displayedCode)
+            notice = "Codes matched. Browser pairing verified and trusted."
             refreshPeers()
         } catch {
             errorMessage = error.localizedDescription
@@ -407,48 +380,50 @@ struct PairingSettingsView: View {
     @ViewBuilder
     private var controllerSection: some View {
         Section {
-            TextField("ADPAIR1:…", text: $enteredCode, axis: .vertical)
+            Text("Scan the invite on the other device. Secure pairing starts automatically.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(ADTheme.textSecondary)
+            Button {
+                isScanningQR = true
+            } label: {
+                Label("Scan pairing QR", systemImage: "qrcode.viewfinder")
+            }
+            .foregroundStyle(ADTheme.accent)
+        } header: {
+            Text("Join a device")
+        }
+
+        DisclosureGroup("Enter an invite manually") {
+            TextField("Paste pairing invite", text: $enteredCode, axis: .vertical)
                 .font(.system(size: 11, design: .monospaced))
-                .lineLimit(3...6)
+                .lineLimit(2...5)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
 
-            HStack {
-                Button {
-                    isScanningQR = true
-                } label: {
-                    Label("Scan QR code", systemImage: "qrcode.viewfinder")
+            Button {
+                if let value = UIPasteboard.general.string {
+                    enteredCode = value
                 }
-
-                Spacer()
-
-                Button {
-                    if let value = UIPasteboard.general.string {
-                        enteredCode = value
-                    }
-                } label: {
-                    Label("Paste", systemImage: "doc.on.clipboard")
-                }
+            } label: {
+                Label("Paste invite", systemImage: "doc.on.clipboard")
             }
 
-            TextField("Six-digit PIN, if requested", text: $enteredPin)
-                .keyboardType(.numberPad)
-                .textContentType(.oneTimeCode)
-                .font(.system(size: 18, design: .monospaced))
+            if controllerCodeRequiresPIN {
+                TextField("Six-digit PIN", text: $enteredPin)
+                    .keyboardType(.numberPad)
+                    .textContentType(.oneTimeCode)
+                    .font(.system(size: 18, design: .monospaced))
+            }
 
             Button {
                 Task { await join() }
             } label: {
-                Label("Join pairing", systemImage: "arrow.right.circle")
+                Label("Connect", systemImage: "arrow.right.circle")
             }
             .disabled(
                 enteredCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || controllerSession.state != .idle
             )
-        } header: {
-            Text("Enter pairing code")
-        } footer: {
-            Text("Scan the QR code shown on the host, or paste the pairing code.")
         }
 
         sessionStatusSection(controllerSession)
@@ -467,34 +442,29 @@ struct PairingSettingsView: View {
             if session.state == .awaitingUserVerification,
                let sas = session.shortAuthenticationString {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Verification code")
+                    Text("Compare verification codes")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(ADTheme.textTertiary)
                     Text(sas)
                         .font(.system(size: 32, weight: .bold, design: .monospaced))
                         .tracking(5)
                         .textSelection(.enabled)
-                    Text("Both devices must show the same code.")
+                    Text("Continue only if both devices show the same code.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(ADTheme.textSecondary)
                 }
                 .padding(.vertical, 4)
 
-                TextField("Enter verification code", text: $verificationCode)
-                    .keyboardType(.numberPad)
-                    .font(.system(size: 18, design: .monospaced))
-
                 Button {
-                    confirm(session)
+                    confirm(session, displayedCode: sas)
                 } label: {
-                    Label("Confirm and activate sync", systemImage: "checkmark.shield")
+                    Label("Codes match — trust and sync", systemImage: "checkmark.shield")
                 }
             }
 
             if session.state != .idle {
                 Button(role: .destructive) {
                     session.cancel()
-                    verificationCode = ""
                 } label: {
                     Label("Cancel pairing", systemImage: "xmark.circle")
                 }
@@ -504,38 +474,68 @@ struct PairingSettingsView: View {
         }
     }
 
+    private func beginHostFlow() {
+        reset()
+        role = .host
+        Task { await startHost() }
+    }
+
+    private func beginControllerFlow() {
+        reset()
+        role = .controller
+        isScanningQR = true
+    }
+
+    private func resetFlow() {
+        reset()
+        role = nil
+    }
+
     private func startHost() async {
         notice = nil
         errorMessage = nil
-        verificationCode = ""
         controllerSession.cancel()
         do {
-            try await hostSession.startHost(mode: mode)
+            try await hostSession.startHost(mode: .qrSecret)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private func join() async {
+    private func join(code: String? = nil) async {
         notice = nil
         errorMessage = nil
-        verificationCode = ""
         hostSession.cancel()
+        let pairingCode = code ?? enteredCode
         do {
             try await controllerSession.join(
-                code: enteredCode,
+                code: pairingCode,
                 pin: enteredPin.isEmpty ? nil : enteredPin
             )
+            enteredCode = ""
+            enteredPin = ""
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private func confirm(_ session: AdPairLiveSession) {
+    private var controllerCodeRequiresPIN: Bool {
+        guard let parsed = try? AdPairCodec.parse(
+            enteredCode,
+            options: AdPairCodeParseOptions(
+                now: Date(),
+                localDeviceId: environment.identity?.deviceId
+            )
+        ) else { return false }
+        return parsed.mode == .pin
+    }
+
+    private func confirm(_ session: AdPairLiveSession, displayedCode: String) {
         notice = nil
         errorMessage = nil
         do {
-            let keys = try session.confirmShortAuthenticationString(verificationCode)
+            let keys = try session.confirmShortAuthenticationString(displayedCode)
+            settings.fabricEnabled = true
             environment.trustedPeerDidConfirm(endpointId: session.remoteEndpointID)
             var reconnectCredentialSaved = false
             var reconnectSaveError: String?

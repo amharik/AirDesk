@@ -348,25 +348,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var irohStatusIsError by mutableStateOf(false)
         private set
-    var irohVerificationCode by mutableStateOf("")
-        private set
     var irohRoleLabel by mutableStateOf<String?>(null)
-        private set
-    var irohPin by mutableStateOf<String?>(null)
-        private set
-    var irohPairingMode by mutableStateOf(AdPairCodec.MODE_QR_SECRET)
-        private set
-    var irohJoinPin by mutableStateOf("")
         private set
 
     private var irohTransport: AdPairIrohTransport? = null
 
-    fun startIrohHost(mode: String = AdPairCodec.MODE_QR_SECRET) {
+    fun startIrohHost() {
         val current = identity ?: return
         cancelIrohPairing()
         irohRoleLabel = "Host"
-        irohPairingMode = mode
-        irohStatus = "Getting a code ready…"
+        irohStatus = "Getting a QR invite ready…"
         irohStatusIsError = false
         viewModelScope.launch {
             runCatching {
@@ -378,20 +369,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val transport = AdPairIrohTransport(session, container.irohPeer)
                 irohTransport = transport
                 val challenge = session.startHost(
-                    mode = mode,
+                    mode = AdPairCodec.MODE_QR_SECRET,
                     channelBinding = AdPairChannelBinding("iroh-endpoint", endpoint.endpointId),
                     endpointHint = endpoint.ticket,
                     capabilities = capabilities.map { it.capUri },
                 )
                 irohCode = challenge.serialized
-                irohPin = challenge.pin
-                irohVerificationCode = ""
                 irohShortAuthenticationString = null
-                irohStatus = if (mode == AdPairCodec.MODE_PIN) {
-                    "Share the code and PIN with the other device."
-                } else {
-                    "Waiting for the other device to scan or paste the code."
-                }
+                irohStatus = "Waiting for the other device to scan the invite."
                 launch {
                     runCatching {
                         transport.accept { refreshIrohState(it) }
@@ -399,10 +384,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.onFailure { reportIrohError(it) }
         }
-    }
-
-    fun updateIrohJoinPin(value: String) {
-        irohJoinPin = value.filter(Char::isDigit).take(6)
     }
 
     fun joinIrohPairing(code: String, pin: String? = null) {
@@ -436,8 +417,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val transport = AdPairIrohTransport(session, container.irohPeer)
                 irohTransport = transport
                 irohCode = null
-                irohPin = null
-                irohVerificationCode = ""
                 irohShortAuthenticationString = null
                 transport.connect(
                     ticket = ticket,
@@ -449,14 +428,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateIrohVerificationCode(value: String) {
-        irohVerificationCode = value.filter(Char::isDigit).take(6)
-    }
-
     fun confirmIrohShortAuthenticationString() {
         val transport = irohTransport ?: return
+        val displayedCode = irohShortAuthenticationString ?: return
         runCatching {
-            transport.confirmShortAuthenticationString(irohVerificationCode)
+            transport.confirmShortAuthenticationString(displayedCode)
         }.onSuccess { keys ->
             runCatching {
                 container.workspaceSyncBootstrap.storePairingSyncKey(keys.transport.bytes)
@@ -472,11 +448,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         irohTransport?.close()
         irohTransport = null
         irohCode = null
-        irohPin = null
         irohShortAuthenticationString = null
         irohRoleLabel = null
-        irohVerificationCode = ""
-        irohJoinPin = ""
         irohStatus = "Pairing cancelled."
         irohStatusIsError = false
     }

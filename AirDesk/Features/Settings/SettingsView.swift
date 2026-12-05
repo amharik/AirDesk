@@ -23,9 +23,9 @@ struct SettingsView: View {
                 pairingSection
                 cursorSection
                 runtimeSection
-                fabricSection
                 castSection
                 aboutSection
+                fabricSection
             }
             .scrollContentBackground(.hidden)
             .background(AirDeskBackground(intensity: 0.45))
@@ -511,9 +511,9 @@ struct SettingsView: View {
                 .padding(.vertical, 2)
             }
         } header: {
-            sectionHeader("Native transport")
+            sectionHeader("Advanced connectivity")
         } footer: {
-            Text("Iroh provides the native peer data plane. WebSocket remains available for browser runtimes and as a fallback.")
+            Text("Low-level Iroh endpoint, relay and ticket controls. Normal device pairing uses a one-time QR invite and does not require manual tickets.")
         }
         .listRowBackground(rowBackground)
     }

@@ -64,6 +64,7 @@ fun HomeScreen(viewModel: AppViewModel) {
         result.contents?.let { scanned ->
             irohCodeInput = scanned
             irohPinInput = ""
+            viewModel.joinIrohPairing(scanned)
         }
     }
 
@@ -79,17 +80,6 @@ fun HomeScreen(viewModel: AppViewModel) {
             title = "Connect",
             subtitle = "Pair this device with your computer. Keep both devices nearby.",
         )
-
-        SectionCard(title = "How it works") {
-            Text(
-                "1. Show a code on this device.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                "2. Scan or enter it on your computer.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
 
         SectionCard(title = "This device") {
             if (viewModel.identityError != null) {
@@ -136,44 +126,19 @@ fun HomeScreen(viewModel: AppViewModel) {
         }
 
         SectionCard(
-            title = "Pair a computer",
-            subtitle = "Show a code here, then scan it on your computer. Compare the six-digit number before connecting.",
+            title = "Device mesh",
+            subtitle = "Show a one-time QR invite on one device, scan it on the other, then compare codes and confirm.",
         ) {
             val directCode = viewModel.irohCode
             val sas = viewModel.irohShortAuthenticationString
-            viewModel.irohRoleLabel?.let { role ->
+
+            if (directCode != null) {
+                QrCodeImage(directCode)
                 Text(
-                    if (role == "Host") "This device is showing a code." else "This device is entering a code.",
+                    "Invite ready. Scan it from the other device.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-            if (directCode != null) {
-                val pin = viewModel.irohPin
-                if (pin != null) {
-                    LabeledValue(
-                        label = "PIN",
-                        value = pin,
-                        monospace = true,
-                    )
-                    Text(
-                        "Enter this PIN on your computer.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            copyToClipboard(context, "AirDesk pairing PIN", pin)
-                        },
-                    ) {
-                        Text("Copy PIN")
-                    }
-                } else {
-                    QrCodeImage(directCode)
-                    Text(
-                        "Scan this code on your computer.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
                 if (showAdvanced) {
                     SelectionContainer {
                         Text(
@@ -181,96 +146,63 @@ fun HomeScreen(viewModel: AppViewModel) {
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         )
                     }
-                }
-                OutlinedButton(
-                    onClick = {
-                        copyToClipboard(context, "AirDesk direct pairing code", directCode)
-                    },
-                ) {
-                    Text("Copy code")
+                    OutlinedButton(
+                        onClick = { copyToClipboard(context, "AirDesk pairing invite", directCode) },
+                    ) {
+                        Text("Copy invite")
+                    }
                 }
             }
+
             if (sas != null) {
+                Text("Compare the verification codes", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Verification code: $sas",
-                    style = MaterialTheme.typography.headlineSmall,
+                    sas,
+                    style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                OutlinedTextField(
-                    value = viewModel.irohVerificationCode,
-                    onValueChange = viewModel::updateIrohVerificationCode,
-                    label = { Text("Enter the code shown on the other device") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                Text(
+                    "Continue only if the other device shows the same code.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Button(
                     onClick = viewModel::confirmIrohShortAuthenticationString,
-                    enabled = viewModel.irohVerificationCode.length == 6,
-                ) {
-                    Text("Pair")
-                }
-            } else if (directCode == null) {
-                OutlinedButton(
-                    onClick = { viewModel.startIrohHost(AdPairCodec.MODE_QR_SECRET) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Show a code")
+                    Text("Codes match — pair")
                 }
-                OutlinedButton(
-                    onClick = { viewModel.startIrohHost(AdPairCodec.MODE_PIN) },
+            }
+
+            if (directCode == null && sas == null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Show a PIN")
+                    OutlinedButton(
+                        onClick = viewModel::startIrohHost,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Show QR invite")
+                    }
+                    Button(
+                        onClick = {
+                            qrScanner.launch(
+                                ScanOptions().apply {
+                                    setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                    setPrompt("Scan the AirDesk QR invite")
+                                    setBeepEnabled(false)
+                                    setOrientationLocked(false)
+                                },
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Scan QR invite")
+                    }
                 }
             }
-            OutlinedTextField(
-                value = irohCodeInput,
-                onValueChange = { irohCodeInput = it },
-                label = { Text("Paste a code") },
-                minLines = 3,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = irohPinInput,
-                onValueChange = {
-                    irohPinInput = it.filter(Char::isDigit).take(6)
-                },
-                label = { Text("Six-digit PIN (if needed)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        qrScanner.launch(
-                            ScanOptions().apply {
-                                setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                setPrompt("Scan the AirDesk pairing QR code")
-                                setBeepEnabled(false)
-                                setOrientationLocked(false)
-                            },
-                        )
-                    },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Scan code")
-                }
-                Button(
-                    onClick = {
-                        viewModel.joinIrohPairing(
-                            irohCodeInput,
-                            irohPinInput.takeIf { it.isNotBlank() },
-                        )
-                    },
-                    enabled = irohCodeInput.isNotBlank() && sas == null,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Connect")
-                }
-            }
+
             Text(
                 viewModel.irohStatus,
                 color = if (viewModel.irohStatusIsError) {
@@ -280,11 +212,13 @@ fun HomeScreen(viewModel: AppViewModel) {
                 },
                 style = MaterialTheme.typography.bodySmall,
             )
-            OutlinedButton(
-                onClick = viewModel::cancelIrohPairing,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Cancel")
+            if (viewModel.irohRoleLabel != null) {
+                OutlinedButton(
+                    onClick = viewModel::cancelIrohPairing,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Cancel pairing")
+                }
             }
         }
 
@@ -296,6 +230,38 @@ fun HomeScreen(viewModel: AppViewModel) {
         }
 
         if (showAdvanced) {
+        SectionCard(
+            title = "Manual Iroh invite",
+            subtitle = "Only needed if QR scanning is unavailable or you are joining a legacy PIN invite.",
+        ) {
+            OutlinedTextField(
+                value = irohCodeInput,
+                onValueChange = { irohCodeInput = it },
+                label = { Text("Paste pairing invite") },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = irohPinInput,
+                onValueChange = { irohPinInput = it.filter(Char::isDigit).take(6) },
+                label = { Text("Legacy six-digit PIN") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+                onClick = {
+                    viewModel.joinIrohPairing(
+                        irohCodeInput,
+                        irohPinInput.takeIf { it.isNotBlank() },
+                    )
+                },
+                enabled = irohCodeInput.isNotBlank() && viewModel.irohShortAuthenticationString == null,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Connect manually")
+            }
+        }
+
         SectionCard(
             title = "Local pairing offer",
             subtitle = "Human-readable UI JSON (adfp / version 0.1 / kind pairing-offer). " +
