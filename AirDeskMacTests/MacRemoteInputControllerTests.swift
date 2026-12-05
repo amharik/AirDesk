@@ -141,7 +141,7 @@ final class MacRemoteInputControllerTests: XCTestCase {
         XCTAssertEqual(delivered.first?.y, 0.6)
     }
 
-    func testMovementSequenceResetsWhenReliableInputStartsANewSession() throws {
+    func testMovementSequenceResetsWhenReliableInputGenerationChanges() throws {
         let identity = try DeviceIdentity()
         let endpointID = "session-controller"
         let registry = try makeRegistry([
@@ -163,8 +163,16 @@ final class MacRemoteInputControllerTests: XCTestCase {
         router.updateConnectedEndpoints([endpointID])
         try router.grantControl(deviceID: identity.deviceId)
 
+        let oldSessionEvent = InputEvent.make(
+            .focusChanged,
+            sessionId: "controller-session",
+            generation: 2,
+            seq: 1
+        )
+        let oldPayload = try encodedInput(oldSessionEvent, endpointID: endpointID)
+        router.receive(endpointID: endpointID, message: .reliable(channel: .inputEdges, payload: oldPayload))
         let oldFrame = try PackedMovementFrame(
-            leaseEpochLow: 1,
+            leaseEpochLow: 2,
             seq: 200,
             x: 0.2,
             y: 0.2
@@ -173,7 +181,7 @@ final class MacRemoteInputControllerTests: XCTestCase {
 
         let newSessionEvent = InputEvent.make(
             .keyDown,
-            sessionId: "new-controller-session",
+            sessionId: "controller-session",
             generation: 3,
             seq: 1,
             key: "a"
@@ -189,8 +197,59 @@ final class MacRemoteInputControllerTests: XCTestCase {
         ).encoded()
         router.receive(endpointID: endpointID, message: .movement(newFrame))
 
-        XCTAssertEqual(delivered.map(\.type), [.pointerMove, .keyDown, .pointerMove])
+        XCTAssertEqual(delivered.map(\.type), [.focusChanged, .pointerMove, .keyDown, .pointerMove])
         XCTAssertEqual(delivered.last?.x, 0.8)
+    }
+
+    func testMovementRejectsFramesFromStaleInputGeneration() throws {
+        let identity = try DeviceIdentity()
+        let endpointID = "movement-generation-controller"
+        let registry = try makeRegistry([
+            PairedPeerRecord(
+                deviceId: identity.deviceId,
+                displayLabel: "Controller",
+                publicKeySPKI: identity.spki,
+                endpointId: endpointID,
+                trustState: .trusted,
+                pairedAt: Date()
+            )
+        ])
+        var delivered: [InputEvent] = []
+        let router = MacRemoteInputController(
+            registry: registry,
+            deliver: { delivered.append($0); return true },
+            release: { _ in }
+        )
+        router.updateConnectedEndpoints([endpointID])
+        try router.grantControl(deviceID: identity.deviceId)
+
+        let sessionEvent = InputEvent.make(
+            .focusChanged,
+            sessionId: "active-controller-session",
+            generation: 4,
+            seq: 1
+        )
+        let sessionPayload = try encodedInput(sessionEvent, endpointID: endpointID)
+        router.receive(endpointID: endpointID, message: .reliable(channel: .inputEdges, payload: sessionPayload))
+
+        let staleFrame = try PackedMovementFrame(
+            leaseEpochLow: 3,
+            seq: 1,
+            x: 0.9,
+            y: 0.9
+        ).encoded()
+        let activeFrame = try PackedMovementFrame(
+            leaseEpochLow: 4,
+            seq: 2,
+            x: 0.7,
+            y: 0.6
+        ).encoded()
+        router.receive(endpointID: endpointID, message: .movement(staleFrame))
+        router.receive(endpointID: endpointID, message: .movement(activeFrame))
+
+        XCTAssertEqual(delivered.map(\.type), [.focusChanged, .pointerMove])
+        XCTAssertEqual(delivered.last?.x, 0.7)
+        XCTAssertEqual(delivered.last?.y, 0.6)
     }
 
     func testEnvelopeRequiresGrantedEndpointAndControllerRole() throws {

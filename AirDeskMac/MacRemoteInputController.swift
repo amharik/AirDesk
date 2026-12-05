@@ -152,6 +152,7 @@ final class MacRemoteInputController {
 
     private func receiveMovement(_ payload: Data) {
         guard let frame = try? PackedMovementFrame.decode(payload),
+              currentInputSession.map({ frame.leaseEpochLow == UInt16(truncatingIfNeeded: $0.generation) }) ?? true,
               lastMovementSequence.map({ frame.seq > $0 }) ?? true else { return }
         let event = InputEvent.make(
             .pointerMove,
