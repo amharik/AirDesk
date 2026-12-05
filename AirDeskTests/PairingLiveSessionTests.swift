@@ -69,6 +69,64 @@ final class PairingLiveSessionTests: XCTestCase {
         await controllerPeer.stop()
     }
 
+    func testQRSecretInviteCompletesTheScanAndTrustJourneyOverIroh() async throws {
+        let hostIdentity = try DeviceIdentity()
+        let controllerIdentity = try DeviceIdentity()
+        let hostRegistry = try DeviceRegistry(storage: InMemoryDeviceRegistryStorage())
+        let controllerRegistry = try DeviceRegistry(storage: InMemoryDeviceRegistryStorage())
+        let hostPeer = IrohFabricPeer(identitySeed: Data(repeating: 0x61, count: 32))
+        let controllerPeer = IrohFabricPeer(identitySeed: Data(repeating: 0x62, count: 32))
+        let host = AdPairLiveSession(
+            role: .host,
+            identity: hostIdentity,
+            peer: hostPeer,
+            registry: hostRegistry
+        )
+        let controller = AdPairLiveSession(
+            role: .controller,
+            identity: controllerIdentity,
+            peer: controllerPeer,
+            registry: controllerRegistry
+        )
+        defer {
+            Task { @MainActor in
+                await hostPeer.stop()
+                await controllerPeer.stop()
+            }
+        }
+
+        try await host.startHost(mode: .qrSecret)
+        let invite = try XCTUnwrap(host.code)
+        let parsedInvite = try AdPairCodec.parse(
+            invite,
+            options: AdPairCodeParseOptions(now: Date(), localDeviceId: controllerIdentity.deviceId)
+        )
+        XCTAssertEqual(parsedInvite.mode, .qrSecret)
+        XCTAssertEqual(parsedInvite.offer.channelBinding.value, hostPeer.endpointID)
+
+        try await controller.join(code: invite)
+        try await waitFor(host, state: .awaitingUserVerification)
+        try await waitFor(controller, state: .awaitingUserVerification)
+
+        let hostSAS = try XCTUnwrap(host.shortAuthenticationString)
+        let controllerSAS = try XCTUnwrap(controller.shortAuthenticationString)
+        XCTAssertEqual(hostSAS, controllerSAS)
+        XCTAssertFalse(hostRegistry.isTrusted(deviceId: controllerIdentity.deviceId))
+        XCTAssertFalse(controllerRegistry.isTrusted(deviceId: hostIdentity.deviceId))
+
+        let hostKeys = try host.confirmShortAuthenticationString(hostSAS)
+        let controllerKeys = try controller.confirmShortAuthenticationString(controllerSAS)
+
+        XCTAssertEqual(hostKeys, controllerKeys)
+        XCTAssertTrue(hostRegistry.isTrusted(deviceId: controllerIdentity.deviceId))
+        XCTAssertTrue(controllerRegistry.isTrusted(deviceId: hostIdentity.deviceId))
+        XCTAssertEqual(controller.remoteEndpointID, hostPeer.endpointID)
+        XCTAssertEqual(host.peerEndpointTicket, controllerPeer.ticket)
+
+        await hostPeer.stop()
+        await controllerPeer.stop()
+    }
+
     private func waitFor(
         _ session: AdPairLiveSession,
         state: AdPairLiveSession.State,

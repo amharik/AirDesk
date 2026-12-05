@@ -3,6 +3,7 @@ package com.airdesk.android.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -49,6 +51,8 @@ import com.airdesk.android.ui.components.ScreenHeader
 import com.airdesk.android.ui.components.SectionCard
 import com.airdesk.android.ui.components.StatusBadge
 import com.airdesk.android.ui.formatEpochSeconds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun HomeScreen(viewModel: AppViewModel) {
@@ -60,10 +64,21 @@ fun HomeScreen(viewModel: AppViewModel) {
     var irohCodeInput by rememberSaveable { mutableStateOf("") }
     var irohPinInput by rememberSaveable { mutableStateOf("") }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
+    val manualInviteMode by produceState<String?>(initialValue = null, key1 = irohCodeInput) {
+        value = null
+        if (irohCodeInput.isNotBlank()) {
+            value = withContext(Dispatchers.Default) {
+                runCatching {
+                    AdPairCodec.parse(irohCodeInput, System.currentTimeMillis()).mode
+                }.getOrNull()
+            }
+        }
+    }
     val qrScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         result.contents?.let { scanned ->
             irohCodeInput = scanned
             irohPinInput = ""
+            showAdvanced = true
             viewModel.joinIrohPairing(scanned)
         }
     }
@@ -154,6 +169,25 @@ fun HomeScreen(viewModel: AppViewModel) {
                 }
             }
 
+            if (viewModel.irohPairingComplete) {
+                Text("Paired and trusted", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "This device is now trusted. Keep availability off unless you want its endpoint to stay running.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = {
+                        irohCodeInput = ""
+                        irohPinInput = ""
+                        viewModel.prepareAnotherIrohPairing()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Pair another device")
+                }
+            }
+
             if (sas != null) {
                 Text("Compare the verification codes", style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -168,13 +202,16 @@ fun HomeScreen(viewModel: AppViewModel) {
                 )
                 Button(
                     onClick = viewModel::confirmIrohShortAuthenticationString,
+                    enabled = !viewModel.irohConfirming,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Codes match — pair")
+                    Text(if (viewModel.irohConfirming) "Confirming…" else "Codes match — pair")
                 }
             }
 
-            if (directCode == null && sas == null) {
+            if (!viewModel.irohPairingComplete &&
+                directCode == null && sas == null && viewModel.irohRoleLabel == null
+            ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -212,9 +249,10 @@ fun HomeScreen(viewModel: AppViewModel) {
                 },
                 style = MaterialTheme.typography.bodySmall,
             )
-            if (viewModel.irohRoleLabel != null) {
+            if (viewModel.irohRoleLabel != null && !viewModel.irohPairingComplete) {
                 OutlinedButton(
                     onClick = viewModel::cancelIrohPairing,
+                    enabled = !viewModel.irohConfirming,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Cancel pairing")
@@ -236,18 +274,28 @@ fun HomeScreen(viewModel: AppViewModel) {
         ) {
             OutlinedTextField(
                 value = irohCodeInput,
-                onValueChange = { irohCodeInput = it },
+                onValueChange = {
+                    irohCodeInput = it
+                    irohPinInput = ""
+                },
                 label = { Text("Paste pairing invite") },
                 minLines = 2,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
-                value = irohPinInput,
-                onValueChange = { irohPinInput = it.filter(Char::isDigit).take(6) },
-                label = { Text("Legacy six-digit PIN") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (manualInviteMode == AdPairCodec.MODE_PIN) {
+                Text(
+                    "This older invite needs its six-digit PIN.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = irohPinInput,
+                    onValueChange = { irohPinInput = it.filter(Char::isDigit).take(6) },
+                    label = { Text("Legacy six-digit PIN") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Button(
                 onClick = {
                     viewModel.joinIrohPairing(
@@ -255,7 +303,11 @@ fun HomeScreen(viewModel: AppViewModel) {
                         irohPinInput.takeIf { it.isNotBlank() },
                     )
                 },
-                enabled = irohCodeInput.isNotBlank() && viewModel.irohShortAuthenticationString == null,
+                enabled = irohCodeInput.isNotBlank() &&
+                    viewModel.irohRoleLabel == null &&
+                    !viewModel.irohPairingComplete &&
+                    viewModel.irohShortAuthenticationString == null &&
+                    (manualInviteMode != AdPairCodec.MODE_PIN || irohPinInput.length == AdPairCodec.PIN_DIGITS),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Connect manually")
@@ -431,24 +483,29 @@ private fun PeerRow(peer: PeerRecord, onRevoke: () -> Unit) {
 
 @Composable
 private fun QrCodeImage(value: String) {
-    val bitmap = remember(value) {
-        runCatching {
-            BarcodeEncoder().encodeBitmap(value, BarcodeFormat.QR_CODE, 720, 720)
-        }.getOrNull()
+    val qrValue = value
+    var encodingFinished by remember(qrValue) { mutableStateOf(false) }
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = qrValue) {
+        val rendered = withContext(Dispatchers.Default) {
+            runCatching {
+                BarcodeEncoder().encodeBitmap(qrValue, BarcodeFormat.QR_CODE, 512, 512)
+            }.getOrNull()
+        }
+        value = rendered
+        encodingFinished = true
     }
-    if (bitmap == null) {
-        Text(
-            "Could not render the QR code. Use the copyable code below.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-        )
-    } else {
+    bitmap?.let { rendered ->
         Image(
-            bitmap = bitmap.asImageBitmap(),
+            bitmap = rendered.asImageBitmap(),
             contentDescription = "AirDesk direct pairing QR code",
             modifier = Modifier.size(220.dp),
         )
-    }
+    } ?: Text(
+        if (encodingFinished) "Could not render the QR code. Use the copyable code below."
+        else "Preparing QR invite…",
+        style = MaterialTheme.typography.bodySmall,
+        color = if (encodingFinished) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 private fun copyToClipboard(context: Context, label: String, value: String) {

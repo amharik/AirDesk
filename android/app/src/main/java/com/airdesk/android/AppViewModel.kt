@@ -44,7 +44,11 @@ import com.airdesk.android.remote.RemoteTerminalProfileDraft
 import com.airdesk.android.workspace.DisplaySessionController
 import com.airdesk.android.workspace.WindowProjectionRegistry
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as AirDeskApplication).container
@@ -350,70 +354,103 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var irohRoleLabel by mutableStateOf<String?>(null)
         private set
+    var irohPairingComplete by mutableStateOf(false)
+        private set
+    var irohConfirming by mutableStateOf(false)
+        private set
 
     private var irohTransport: AdPairIrohTransport? = null
+    private var irohPairingJob: Job? = null
+    private var irohOperationId = 0L
 
     fun startIrohHost() {
         val current = identity ?: return
         cancelIrohPairing()
+        val operationId = irohOperationId
         irohRoleLabel = "Host"
         irohStatus = "Getting a QR invite ready…"
         irohStatusIsError = false
-        viewModelScope.launch {
-            runCatching {
+        irohPairingJob = viewModelScope.launch {
+            try {
                 val endpoint = container.irohPeer.start()
+                if (operationId != irohOperationId) return@launch
                 val session = AdPairWireSession(
                     AdPairWireSession.Role.HOST,
                     pairingCoordinator(current, AdPairCoordinator.Role.INITIATOR),
                 )
                 val transport = AdPairIrohTransport(session, container.irohPeer)
+                if (operationId != irohOperationId) {
+                    transport.close()
+                    return@launch
+                }
                 irohTransport = transport
-                val challenge = session.startHost(
-                    mode = AdPairCodec.MODE_QR_SECRET,
-                    channelBinding = AdPairChannelBinding("iroh-endpoint", endpoint.endpointId),
-                    endpointHint = endpoint.ticket,
-                    capabilities = capabilities.map { it.capUri },
-                )
+                val challenge = withContext(Dispatchers.Default) {
+                    session.startHost(
+                        mode = AdPairCodec.MODE_QR_SECRET,
+                        channelBinding = AdPairChannelBinding("iroh-endpoint", endpoint.endpointId),
+                        endpointHint = endpoint.ticket,
+                        capabilities = capabilities.map { it.capUri },
+                    )
+                }
+                if (operationId != irohOperationId) {
+                    transport.close()
+                    return@launch
+                }
                 irohCode = challenge.serialized
                 irohShortAuthenticationString = null
                 irohStatus = "Waiting for the other device to scan the invite."
-                launch {
-                    runCatching {
-                        transport.accept { refreshIrohState(it) }
-                    }.onFailure { reportIrohError(it) }
-                }
-            }.onFailure { reportIrohError(it) }
+                transport.accept { updated -> refreshIrohState(updated, operationId) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                reportIrohError(error, operationId)
+            }
         }
     }
 
     fun joinIrohPairing(code: String, pin: String? = null) {
         val current = identity ?: return
         cancelIrohPairing()
+        val operationId = irohOperationId
         irohRoleLabel = "Controller"
         irohStatus = "Connecting…"
         irohStatusIsError = false
-        viewModelScope.launch {
-            runCatching {
-                val parsed = AdPairCodec.parse(
-                    code.trim(),
-                    nowEpochMillis = System.currentTimeMillis(),
-                    localDeviceId = current.deviceId,
-                )
+        irohPairingJob = viewModelScope.launch {
+            try {
+                val normalizedCode = code.trim()
+                val parsed = withContext(Dispatchers.Default) {
+                    AdPairCodec.parse(
+                        normalizedCode,
+                        nowEpochMillis = System.currentTimeMillis(),
+                        localDeviceId = current.deviceId,
+                    )
+                }
+                if (operationId != irohOperationId) return@launch
+                if (parsed.mode == AdPairCodec.MODE_PIN && pin == null) {
+                    irohRoleLabel = null
+                    irohStatus = "This older invite needs its six-digit PIN. Enter it under Advanced details."
+                    irohStatusIsError = false
+                    return@launch
+                }
                 val binding = parsed.offer.channelBinding
                 require(binding.kind == "iroh-endpoint") { "pairing code does not use an Iroh endpoint binding" }
                 val ticket = parsed.offer.endpointHint
                     ?: error("pairing code does not include an Iroh ticket")
                 val endpoint = container.irohPeer.start()
+                if (operationId != irohOperationId) return@launch
                 val session = AdPairWireSession(
                     AdPairWireSession.Role.CONTROLLER,
                     pairingCoordinator(current, AdPairCoordinator.Role.RESPONDER),
                 )
-                val response = session.join(
-                    code = code.trim(),
-                    pin = pin,
-                    endpointHint = endpoint.ticket,
-                    capabilities = capabilities.map { it.capUri },
-                )
+                val response = withContext(Dispatchers.Default) {
+                    session.join(
+                        code = normalizedCode,
+                        pin = pin,
+                        endpointHint = endpoint.ticket,
+                        capabilities = capabilities.map { it.capUri },
+                    )
+                }
+                if (operationId != irohOperationId) return@launch
                 val transport = AdPairIrohTransport(session, container.irohPeer)
                 irohTransport = transport
                 irohCode = null
@@ -422,39 +459,93 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ticket = ticket,
                     expectedEndpointId = binding.value,
                     initialMessage = response,
-                ) { refreshIrohState(it) }
-                irohStatus = "Connected. Compare the verification code."
-            }.onFailure { reportIrohError(it) }
+                ) { updated -> refreshIrohState(updated, operationId) }
+                if (operationId == irohOperationId) refreshIrohState(transport, operationId)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                reportIrohError(error, operationId)
+            }
         }
     }
 
     fun confirmIrohShortAuthenticationString() {
+        if (irohConfirming || irohPairingComplete) return
         val transport = irohTransport ?: return
         val displayedCode = irohShortAuthenticationString ?: return
-        runCatching {
-            transport.confirmShortAuthenticationString(displayedCode)
-        }.onSuccess { keys ->
-            runCatching {
-                container.workspaceSyncBootstrap.storePairingSyncKey(keys.transport.bytes)
-            }.onSuccess {
-                irohStatus = "Paired."
-                irohStatusIsError = false
-                refreshPeers()
-            }.onFailure { reportIrohError(it) }
-        }.onFailure { reportIrohError(it) }
+        val operationId = irohOperationId
+        irohConfirming = true
+        irohStatus = "Verifying pairing and saving the sync key…"
+        irohStatusIsError = false
+        viewModelScope.launch {
+            val confirmation = runCatching {
+                val keys = withContext(Dispatchers.Default) {
+                    transport.confirmShortAuthenticationString(displayedCode)
+                }
+                withContext(Dispatchers.IO) {
+                    container.workspaceSyncBootstrap.storePairingSyncKey(keys.transport.bytes)
+                }
+            }
+            if (operationId != irohOperationId) return@launch
+            irohConfirming = false
+            if (confirmation.isSuccess) {
+                completeIrohPairing("Paired and trusted.")
+            } else if (transport.state == AdPairWireSession.State.COMPLETED) {
+                completeIrohPairing(
+                    "Paired and trusted, but workspace sync setup failed: " +
+                        (confirmation.exceptionOrNull()?.message ?: "unknown error"),
+                    isError = true,
+                )
+            } else {
+                reportIrohError(
+                    confirmation.exceptionOrNull() ?: IllegalStateException("Pairing confirmation failed."),
+                    operationId,
+                )
+            }
+        }
+    }
+
+    fun prepareAnotherIrohPairing() {
+        if (!irohPairingComplete) return
+        irohPairingComplete = false
+        irohStatus = "Ready to pair."
+        irohStatusIsError = false
+    }
+
+    private fun completeIrohPairing(status: String, isError: Boolean = false) {
+        irohOperationId += 1
+        irohPairingJob?.cancel()
+        irohPairingJob = null
+        irohTransport?.close()
+        irohTransport = null
+        irohPairingComplete = true
+        irohCode = null
+        irohShortAuthenticationString = null
+        irohRoleLabel = null
+        irohStatus = status
+        irohStatusIsError = isError
+        refreshPeers()
     }
 
     fun cancelIrohPairing() {
+        irohOperationId += 1
+        irohPairingJob?.cancel()
+        irohPairingJob = null
         irohTransport?.close()
         irohTransport = null
         irohCode = null
         irohShortAuthenticationString = null
         irohRoleLabel = null
+        irohPairingComplete = false
+        irohConfirming = false
         irohStatus = "Pairing cancelled."
         irohStatusIsError = false
     }
 
     override fun onCleared() {
+        irohOperationId += 1
+        irohPairingJob?.cancel()
+        irohPairingJob = null
         if (remoteTerminalBound) {
             runCatching {
                 getApplication<Application>().unbindService(remoteTerminalConnection)
@@ -489,8 +580,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         peerDisplayLabel = null,
     )
 
-    private fun refreshIrohState(transport: AdPairIrohTransport) {
+    private fun refreshIrohState(transport: AdPairIrohTransport, operationId: Long) {
         viewModelScope.launch {
+            if (operationId != irohOperationId || transport !== irohTransport) return@launch
             irohShortAuthenticationString = transport.shortAuthenticationString
             irohStatus = when (transport.state) {
                 AdPairWireSession.State.AWAITING_USER_VERIFICATION ->
@@ -513,11 +605,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun reportIrohError(error: Throwable) {
-        viewModelScope.launch {
-            irohStatus = error.message ?: error.javaClass.simpleName
-            irohStatusIsError = true
-        }
+    private fun reportIrohError(error: Throwable, operationId: Long) {
+        if (operationId != irohOperationId || error is CancellationException) return
+        irohStatus = error.message ?: error.javaClass.simpleName
+        irohStatusIsError = true
     }
 
     companion object {

@@ -24,6 +24,7 @@ class AdPairCodeTest {
     private fun offer(
         expiresAt: Long = now + 60_000,
         nonce: ByteArray = ByteArray(32) { (it + 1).toByte() },
+        channelBinding: AdPairChannelBinding = this.channelBinding,
     ) = AdPairOffer(
         deviceId = deviceId,
         publicKey = Base64Url.encode(spki),
@@ -99,6 +100,21 @@ class AdPairCodeTest {
             responderDeviceId = deviceId,
         )
         assertEquals(32, registration.w1.size)
+    }
+
+    @Test
+    fun qrInviteAcceptsIrohEndpointBinding() {
+        val endpointId = "endpoint-iroh-0123456789"
+        val challenge = AdPairCodec.createQrSecretChallenge(
+            offer(channelBinding = AdPairChannelBinding("iroh-endpoint", endpointId)),
+            now,
+            deterministicBytes(),
+        )
+
+        val parsed = AdPairCodec.parse(challenge.serialized, now, AdPairCodec.MODE_QR_SECRET)
+
+        assertEquals("iroh-endpoint", parsed.offer.channelBinding.kind)
+        assertEquals(endpointId, parsed.offer.channelBinding.value)
     }
 
     @Test

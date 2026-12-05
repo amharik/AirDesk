@@ -48,6 +48,7 @@ final class AdPairLiveSession: ObservableObject {
     private var coordinator: AdPairCoordinator?
     private var result: AdPairResult?
     private var callbackInstalled = false
+    private var operationID = UUID()
 
     init(
         role: Role,
@@ -77,8 +78,12 @@ final class AdPairLiveSession: ObservableObject {
         guard role == .host, state == .idle else {
             throw AdPairLiveError.invalidState
         }
+        let operation = UUID()
+        operationID = operation
+        state = .awaitingShare
         do {
             try await ensurePeerReady(requireTicket: true)
+            guard operationID == operation else { return }
             let binding = try AdPairChannelBinding(
                 kind: .irohEndpoint,
                 value: peer.endpointID
@@ -104,6 +109,7 @@ final class AdPairLiveSession: ObservableObject {
             installCallback()
             state = .waitingForController
         } catch {
+            guard operationID == operation else { return }
             fail(error)
             throw error
         }
@@ -118,6 +124,9 @@ final class AdPairLiveSession: ObservableObject {
         guard role == .controller, state == .idle else {
             throw AdPairLiveError.invalidState
         }
+        let operation = UUID()
+        operationID = operation
+        state = .awaitingShare
         do {
             let parsed = try AdPairCodec.parse(
                 code,
@@ -130,10 +139,15 @@ final class AdPairLiveSession: ObservableObject {
                 throw AdPairError.invalidHint
             }
             try await ensurePeerReady(requireTicket: false)
+            guard operationID == operation else { return }
             try await peer.connect(
                 to: ticket,
                 expectedEndpointID: parsed.offer.channelBinding.value
             )
+            guard operationID == operation else {
+                peer.disconnect(from: parsed.offer.channelBinding.value)
+                return
+            }
             peerEndpointTicket = ticket
             guard peer.remoteEndpointID == parsed.offer.channelBinding.value else {
                 throw AdPairError.bindingMismatch
@@ -151,7 +165,8 @@ final class AdPairLiveSession: ObservableObject {
                 pin: pin,
                 expiresIn: expiresIn,
                 endpointHint: peer.ticket,
-                capabilities: capabilities
+                capabilities: capabilities,
+                parsedCode: parsed
             )
             self.coordinator = coordinator
             self.peerDeviceId = parsed.offer.deviceId
@@ -159,6 +174,7 @@ final class AdPairLiveSession: ObservableObject {
             try send(try AdPairWireMessage.response(join.responseData))
             state = .awaitingShare
         } catch {
+            guard operationID == operation else { return }
             fail(error)
             throw error
         }
@@ -184,6 +200,7 @@ final class AdPairLiveSession: ObservableObject {
     }
 
     func cancel() {
+        operationID = UUID()
         if callbackInstalled {
             peer.onPairingMessage = nil
             callbackInstalled = false

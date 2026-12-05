@@ -53,6 +53,50 @@ class AdPairWireSessionTest {
     }
 
     @Test
+    fun completesScannedIrohQrInviteOnlyAfterBothUsersConfirmTheSas() {
+        val hostRegistry = PeerRegistry(MemoryStore())
+        val controllerRegistry = PeerRegistry(MemoryStore())
+        val hostEndpointId = "host-iroh-endpoint"
+        val host = AdPairWireSession(
+            AdPairWireSession.Role.HOST,
+            coordinator(hostKeys, AdPairCoordinator.Role.INITIATOR, hostRegistry),
+        )
+        val controller = AdPairWireSession(
+            AdPairWireSession.Role.CONTROLLER,
+            coordinator(controllerKeys, AdPairCoordinator.Role.RESPONDER, controllerRegistry),
+        )
+
+        val challenge = host.startHost(
+            AdPairCodec.MODE_QR_SECRET,
+            AdPairChannelBinding("iroh-endpoint", hostEndpointId),
+            endpointHint = "host-iroh-ticket",
+        )
+        val scanned = AdPairCodec.parse(challenge.serialized, 5_000_000L, AdPairCodec.MODE_QR_SECRET)
+        assertEquals(hostEndpointId, scanned.offer.channelBinding.value)
+        val response = controller.join(challenge.serialized, endpointHint = "controller-iroh-ticket")
+        val share = host.receive(response)!!
+        val verifierResponse = controller.receive(share)!!
+        val initiatorFinish = host.receive(verifierResponse)!!
+        val responderFinish = controller.receive(initiatorFinish)!!
+        assertEquals(null, host.receive(responderFinish))
+
+        assertEquals(AdPairWireSession.State.AWAITING_USER_VERIFICATION, host.state)
+        assertEquals(AdPairWireSession.State.AWAITING_USER_VERIFICATION, controller.state)
+        assertEquals(host.shortAuthenticationString, controller.shortAuthenticationString)
+        assertTrue(hostRegistry.all().none { it.trusted })
+        assertTrue(controllerRegistry.all().none { it.trusted })
+
+        val hostKeysResult = host.confirmShortAuthenticationString(host.shortAuthenticationString!!)
+        val controllerKeysResult = controller.confirmShortAuthenticationString(controller.shortAuthenticationString!!)
+
+        assertArrayEquals(hostKeysResult.transport.bytes, controllerKeysResult.transport.bytes)
+        assertTrue(hostRegistry.all().single().trusted)
+        assertTrue(controllerRegistry.all().single().trusted)
+        assertEquals(AdPairWireSession.State.COMPLETED, host.state)
+        assertEquals(AdPairWireSession.State.COMPLETED, controller.state)
+    }
+
+    @Test
     fun rejectsMismatchedSasAndOutOfOrderMessages() {
         val host = AdPairWireSession(
             AdPairWireSession.Role.HOST,

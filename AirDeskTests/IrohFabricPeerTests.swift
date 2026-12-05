@@ -78,6 +78,89 @@ final class IrohFabricPeerTests: XCTestCase {
         await fulfillment(of: [pairingReceived], timeout: 5)
     }
 
+    func testReliableInputKeepsControlAndEdgeEventOrder() async throws {
+        let host = IrohFabricPeer(identitySeed: Data(repeating: 0x69, count: 32))
+        let controller = IrohFabricPeer(identitySeed: Data(repeating: 0x6a, count: 32))
+        defer {
+            Task { @MainActor in
+                await host.stop()
+                await controller.stop()
+            }
+        }
+
+        var receivedTypes: [InputEvent.Kind] = []
+        let eventsReceived = expectation(description: "ordered control and edge events")
+        host.onInputEvent = { event in
+            receivedTypes.append(event.type)
+            if receivedTypes.count == 2 {
+                eventsReceived.fulfill()
+            }
+        }
+
+        await host.start(relayPolicy: .directOnly)
+        await controller.start(relayPolicy: .directOnly)
+        try await controller.connect(to: host.ticket, expectedEndpointID: host.endpointID)
+
+        XCTAssertTrue(controller.sendInput(InputEvent.make(
+            .sessionStart,
+            sessionId: "fabric-order",
+            generation: 1,
+            seq: 0
+        )))
+        XCTAssertTrue(controller.sendInput(InputEvent.make(
+            .keyDown,
+            sessionId: "fabric-order",
+            generation: 1,
+            seq: 1,
+            key: "a"
+        )))
+
+        await fulfillment(of: [eventsReceived], timeout: 5)
+        XCTAssertEqual(receivedTypes, [.sessionStart, .keyDown])
+    }
+
+    func testMovementRemainsLiveAlongsideLargeReliableSyncSend() async throws {
+        let host = IrohFabricPeer(identitySeed: Data(repeating: 0x71, count: 32))
+        let controller = IrohFabricPeer(identitySeed: Data(repeating: 0x72, count: 32))
+        defer {
+            Task { @MainActor in
+                await host.stop()
+                await controller.stop()
+            }
+        }
+
+        let payloadSize = 512 * 1024
+        let syncReceived = expectation(description: "large sync payload")
+        let movementReceived = expectation(description: "movement during sync send")
+        host.onSyncEnvelope = { payload in
+            if payload.count == payloadSize {
+                syncReceived.fulfill()
+            }
+        }
+        host.onMovementFrame = { frame in
+            if abs(frame.x - 0.91) < 0.0001, abs(frame.y - 0.47) < 0.0001 {
+                movementReceived.fulfill()
+            }
+        }
+
+        await host.start(relayPolicy: .directOnly)
+        await controller.start(relayPolicy: .directOnly)
+        try await controller.connect(to: host.ticket, expectedEndpointID: host.endpointID)
+
+        XCTAssertTrue(controller.sendSync(Data(repeating: 0x5a, count: payloadSize)))
+        XCTAssertTrue(controller.sendInput(InputEvent.make(
+            .pointerMove,
+            sessionId: "fabric-perf",
+            generation: 1,
+            seq: 1,
+            x: 0.91,
+            y: 0.47
+        )))
+
+        await fulfillment(of: [movementReceived], timeout: 5)
+        await fulfillment(of: [syncReceived], timeout: 10)
+    }
+
     func testConnectRejectsUnexpectedEndpointIdentity() async throws {
         let host = IrohFabricPeer(identitySeed: Data(repeating: 0x35, count: 32))
         let controller = IrohFabricPeer(identitySeed: Data(repeating: 0x45, count: 32))

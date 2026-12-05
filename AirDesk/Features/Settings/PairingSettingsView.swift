@@ -15,6 +15,9 @@ struct PairingSettingsView: View {
     @State private var role: Role?
     @State private var enteredCode = ""
     @State private var isScanningQR = false
+    @State private var isManualInviteExpanded = false
+    @State private var controllerInviteMode: AdPairCode.Mode?
+    @State private var inviteModeTask: Task<Void, Never>?
     @State private var enteredPin = ""
     @State private var notice: String?
     @State private var errorMessage: String?
@@ -48,17 +51,19 @@ struct PairingSettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                Button(action: beginHostFlow) {
-                    Label("Show a QR invite", systemImage: "qrcode")
+            if role == nil {
+                Section {
+                    Button(action: beginHostFlow) {
+                        Label("Show a QR invite", systemImage: "qrcode")
+                    }
+                    Button(action: beginControllerFlow) {
+                        Label("Scan a QR invite", systemImage: "qrcode.viewfinder")
+                    }
+                } header: {
+                    Text("Connect a device")
+                } footer: {
+                    Text("Show an invite on one device and scan it on the other. Compare the six-digit codes, then confirm with one tap. Trusted devices reconnect automatically when this endpoint is enabled.")
                 }
-                Button(action: beginControllerFlow) {
-                    Label("Scan a QR invite", systemImage: "qrcode.viewfinder")
-                }
-            } header: {
-                Text("Connect a device")
-            } footer: {
-                Text("Show an invite on one device and scan it on the other. Compare the six-digit codes, then confirm with one tap. Trusted devices reconnect automatically when this endpoint is enabled.")
             }
 
             if let role {
@@ -98,17 +103,34 @@ struct PairingSettingsView: View {
             NavigationStack {
                 QRCodeScannerView { code in
                     let scannedCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+                    notice = nil
+                    errorMessage = nil
                     enteredCode = scannedCode
                     enteredPin = ""
                     isScanningQR = false
-                    if let parsed = try? AdPairCodec.parse(
-                        scannedCode,
-                        options: AdPairCodeParseOptions(
-                            now: Date(),
-                            localDeviceId: environment.identity?.deviceId
-                        )
-                    ), parsed.mode == .qrSecret {
-                        Task { await join(code: scannedCode) }
+                    let now = Date()
+                    let localDeviceId = environment.identity?.deviceId
+                    Task {
+                        let modeValue = await Task.detached(priority: .userInitiated) {
+                            try? AdPairCodec.parse(
+                                scannedCode,
+                                options: AdPairCodeParseOptions(now: now, localDeviceId: localDeviceId)
+                            ).mode.rawValue
+                        }.value
+                        guard enteredCode == scannedCode else { return }
+                        guard let modeValue, let mode = AdPairCode.Mode(rawValue: modeValue) else {
+                            errorMessage = "This QR code is not a valid AirDesk pairing invite."
+                            return
+                        }
+                        inviteModeTask?.cancel()
+                        controllerInviteMode = mode
+                        if mode == .qrSecret {
+                            isManualInviteExpanded = false
+                            Task { await join(code: scannedCode) }
+                        } else {
+                            isManualInviteExpanded = true
+                            notice = "This older invite uses a PIN. Enter its six-digit PIN to connect."
+                        }
                     }
                 }
                 .ignoresSafeArea()
@@ -157,8 +179,7 @@ struct PairingSettingsView: View {
             refreshPeers()
         }
         .onDisappear {
-            hostSession.cancel()
-            controllerSession.cancel()
+            resetFlow()
         }
     }
 
@@ -212,22 +233,9 @@ struct PairingSettingsView: View {
 
     @ViewBuilder
     private var hostSection: some View {
-        if let code = hostSession.code {
+        if hostSession.state != .completed, let code = hostSession.code {
             Section {
-                if let image = qrImage(code) {
-                    HStack {
-                        Spacer()
-                        Image(uiImage: image)
-                            .interpolation(.none)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 220, height: 220)
-                            .padding(12)
-                            .background(Color.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        Spacer()
-                    }
-                }
+                PairingQRCodeView(code: code)
                 Text("Scan this short-lived invite with the other device.")
                     .font(.system(size: 12))
                     .foregroundStyle(ADTheme.textSecondary)
@@ -337,7 +345,6 @@ struct PairingSettingsView: View {
 
         Button(role: .destructive) {
             environment.cancelBrowserPairingRelay()
-            verificationCode = ""
         } label: {
             Label("Cancel browser pairing", systemImage: "xmark.circle")
         }
@@ -346,7 +353,6 @@ struct PairingSettingsView: View {
     private func startBrowserPairing() {
         notice = nil
         errorMessage = nil
-        verificationCode = ""
         do {
             try environment.activateBrowserPairingRelay(mode: .qrSecret)
         } catch {
@@ -393,16 +399,19 @@ struct PairingSettingsView: View {
             Text("Join a device")
         }
 
-        DisclosureGroup("Enter an invite manually") {
+        DisclosureGroup("Enter an invite manually", isExpanded: $isManualInviteExpanded) {
             TextField("Paste pairing invite", text: $enteredCode, axis: .vertical)
                 .font(.system(size: 11, design: .monospaced))
                 .lineLimit(2...5)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .onChange(of: enteredCode) { _, value in
+                    updateControllerInviteMode(for: value)
+                }
 
             Button {
                 if let value = UIPasteboard.general.string {
-                    enteredCode = value
+                    enteredCode = value.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
             } label: {
                 Label("Paste invite", systemImage: "doc.on.clipboard")
@@ -413,6 +422,10 @@ struct PairingSettingsView: View {
                     .keyboardType(.numberPad)
                     .textContentType(.oneTimeCode)
                     .font(.system(size: 18, design: .monospaced))
+                    .onChange(of: enteredPin) { _, value in
+                        let digits = String(value.filter { ("0"..."9").contains($0) }.prefix(AdPairCodec.pinDigits))
+                        if digits != value { enteredPin = digits }
+                    }
             }
 
             Button {
@@ -423,6 +436,7 @@ struct PairingSettingsView: View {
             .disabled(
                 enteredCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || controllerSession.state != .idle
+                    || (controllerCodeRequiresPIN && enteredPin.count != AdPairCodec.pinDigits)
             )
         }
 
@@ -435,7 +449,7 @@ struct PairingSettingsView: View {
             HStack {
                 Text("Status")
                 Spacer()
-                Text(statusTitle(session.state))
+                Text(statusTitle(session.state, session: session))
                     .foregroundStyle(statusTint(session.state))
             }
 
@@ -462,10 +476,16 @@ struct PairingSettingsView: View {
                 }
             }
 
-            if session.state != .idle {
-                Button(role: .destructive) {
-                    session.cancel()
-                } label: {
+            if session.state == .completed {
+                Button(action: resetFlow) {
+                    Label("Pair another device", systemImage: "plus.circle")
+                }
+            } else if case .failed(_) = session.state {
+                Button(action: resetFlow) {
+                    Label("Start over", systemImage: "arrow.counterclockwise")
+                }
+            } else if session.state != .idle {
+                Button(role: .destructive, action: resetFlow) {
                     Label("Cancel pairing", systemImage: "xmark.circle")
                 }
             }
@@ -506,7 +526,7 @@ struct PairingSettingsView: View {
         notice = nil
         errorMessage = nil
         hostSession.cancel()
-        let pairingCode = code ?? enteredCode
+        let pairingCode = (code ?? enteredCode).trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             try await controllerSession.join(
                 code: pairingCode,
@@ -520,14 +540,31 @@ struct PairingSettingsView: View {
     }
 
     private var controllerCodeRequiresPIN: Bool {
-        guard let parsed = try? AdPairCodec.parse(
-            enteredCode,
-            options: AdPairCodeParseOptions(
-                now: Date(),
-                localDeviceId: environment.identity?.deviceId
-            )
-        ) else { return false }
-        return parsed.mode == .pin
+        controllerInviteMode == .pin
+    }
+
+    private func updateControllerInviteMode(for code: String) {
+        inviteModeTask?.cancel()
+        controllerInviteMode = nil
+        let normalizedCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedCode.isEmpty else { return }
+        let now = Date()
+        let localDeviceId = environment.identity?.deviceId
+        inviteModeTask = Task {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            let modeValue = await Task.detached(priority: .utility) {
+                try? AdPairCodec.parse(
+                    normalizedCode,
+                    options: AdPairCodeParseOptions(now: now, localDeviceId: localDeviceId)
+                ).mode.rawValue
+            }.value
+            guard !Task.isCancelled,
+                  enteredCode.trimmingCharacters(in: .whitespacesAndNewlines) == normalizedCode else {
+                return
+            }
+            controllerInviteMode = modeValue.flatMap(AdPairCode.Mode.init(rawValue:))
+        }
     }
 
     private func confirm(_ session: AdPairLiveSession, displayedCode: String) {
@@ -583,7 +620,6 @@ struct PairingSettingsView: View {
             } catch {
                 notice = "Pairing verified. Workspace sync is unavailable: \(error.localizedDescription)"
             }
-            verificationCode = ""
             refreshPeers()
         } catch {
             errorMessage = error.localizedDescription
@@ -636,20 +672,26 @@ struct PairingSettingsView: View {
     }
 
     private func reset() {
+        inviteModeTask?.cancel()
+        inviteModeTask = nil
+        controllerInviteMode = nil
         hostSession.cancel()
         controllerSession.cancel()
         enteredCode = ""
         enteredPin = ""
-        verificationCode = ""
+        isManualInviteExpanded = false
         notice = nil
         errorMessage = nil
     }
 
-    private func statusTitle(_ state: AdPairLiveSession.State) -> String {
+    private func statusTitle(
+        _ state: AdPairLiveSession.State,
+        session: AdPairLiveSession
+    ) -> String {
         switch state {
         case .idle: return "Not started"
-        case .waitingForController: return "Waiting for code entry"
-        case .awaitingShare: return "Starting secure exchange"
+        case .waitingForController: return "Waiting for the other device to scan"
+        case .awaitingShare: return session.isHost ? "Preparing secure invite" : "Connecting securely"
         case .awaitingVerifierResponse: return "Verifying peer"
         case .awaitingInitiatorFinish: return "Finishing verification"
         case .awaitingUserVerification: return "Compare codes"
@@ -667,13 +709,51 @@ struct PairingSettingsView: View {
         }
     }
 
-    private func qrImage(_ value: String) -> UIImage? {
+}
+
+private struct PairingQRCodeView: View {
+    let code: String
+    @State private var image: UIImage?
+
+    var body: some View {
+        HStack {
+            Spacer()
+            Group {
+                if let image {
+                    Image(uiImage: image)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    ProgressView("Preparing invite…")
+                        .tint(ADTheme.accent)
+                        .frame(width: 220, height: 220)
+                }
+            }
+            .frame(width: 220, height: 220)
+            .padding(12)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Spacer()
+        }
+        .task(id: code) {
+            image = nil
+            let rendered = await Task.detached(priority: .userInitiated) {
+                Self.makeImage(for: code)
+            }.value
+            guard !Task.isCancelled else { return }
+            image = rendered
+        }
+    }
+
+    private static let context = CIContext()
+
+    private static func makeImage(for value: String) -> UIImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(value.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
         let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
-        let context = CIContext()
         guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else {
             return nil
         }

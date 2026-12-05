@@ -117,7 +117,8 @@ final class AdPairCoordinator {
         pin: String? = nil,
         expiresIn: TimeInterval = 60,
         endpointHint: String? = nil,
-        capabilities: [String] = []
+        capabilities: [String] = [],
+        parsedCode: AdPairCode? = nil
     ) throws -> ResponderJoin {
         guard role == .responder else {
             throw AdPairError.invalidState("only the responder scans a pairing code")
@@ -125,10 +126,15 @@ final class AdPairCoordinator {
         guard state == .initial else {
             throw AdPairError.invalidState("pairing code is not expected")
         }
-        let parsed = try AdPairCodec.parse(
-            code,
-            options: AdPairCodeParseOptions(now: now(), localDeviceId: identity.deviceId)
-        )
+        let parsed: AdPairCode
+        if let parsedCode {
+            parsed = parsedCode
+        } else {
+            parsed = try AdPairCodec.parse(
+                code,
+                options: AdPairCodeParseOptions(now: now(), localDeviceId: identity.deviceId)
+            )
+        }
         let offer = parsed.offer
         guard offer.deviceId != identity.deviceId else {
             throw AdPairError.selfPairing

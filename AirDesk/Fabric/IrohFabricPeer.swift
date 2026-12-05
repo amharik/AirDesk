@@ -47,6 +47,16 @@ final class IrohFabricPeer: ObservableObject {
     var isConnected: Bool { activeConnection != nil }
     var selectedPath: IrohFabricPath? { paths.first { $0.isSelected } }
 
+    private struct SendQueueKey: Hashable {
+        let remoteID: String
+        let channel: UInt8
+    }
+
+    private struct PendingMovement {
+        let connection: IrohFabricConnection
+        let payload: Data
+    }
+
     private let identitySeed: Data?
     private var transport: IrohFabricTransport?
     private var acceptTask: Task<Void, Never>?
@@ -54,7 +64,12 @@ final class IrohFabricPeer: ObservableObject {
     private var receiveTasks: [String: Task<Void, Never>] = [:]
     private var activeRemoteID: String?
     private var pairingRemoteID: String?
-    private var sendChain: Task<Void, Never>?
+    private var reliableSendTails: [SendQueueKey: Task<Void, Never>] = [:]
+    private var reliableSendTokens: [SendQueueKey: UUID] = [:]
+    private var reliableSendTasks: [SendQueueKey: [UUID: Task<Void, Never>]] = [:]
+    private var pendingMovements: [String: PendingMovement] = [:]
+    private var movementSendTasks: [String: Task<Void, Never>] = [:]
+    private var movementSendTokens: [String: UUID] = [:]
     private var diagnosticsTimer: Timer?
 
     init(identitySeed: Data? = nil) {
@@ -108,8 +123,7 @@ final class IrohFabricPeer: ObservableObject {
     func stop() async {
         acceptTask?.cancel()
         acceptTask = nil
-        sendChain?.cancel()
-        sendChain = nil
+        cancelQueuedSends()
         stopDiagnosticsTimer()
 
         let connectedIDs = Array(connections.keys)
@@ -164,11 +178,13 @@ final class IrohFabricPeer: ObservableObject {
 
     func disconnect(from endpointID: String) {
         guard let connection = connections[endpointID] else { return }
+        cancelQueuedSends(for: endpointID)
         connection.close()
         removeConnection(endpointID)
     }
 
     func disconnect() {
+        cancelQueuedSends()
         let connectedIDs = Array(connections.keys)
         for connection in connections.values {
             connection.close()
@@ -188,7 +204,8 @@ final class IrohFabricPeer: ObservableObject {
 
     @discardableResult
     func sendInput(_ event: InputEvent) -> Bool {
-        guard let connection = activeConnection else { return false }
+        guard let remoteID = activeRemoteID,
+              let connection = connections[remoteID] else { return false }
 
         let packet: IrohFabricInputPacket
         do {
@@ -207,15 +224,10 @@ final class IrohFabricPeer: ObservableObject {
             return false
         }
 
-        let previous = sendChain
-        sendChain = Task { @MainActor [weak self, weak connection] in
-            _ = await previous?.value
-            guard let connection else { return }
-            do {
-                try await connection.send(packet.payload, channel: packet.channel)
-            } catch {
-                self?.lastError = error.localizedDescription
-            }
+        if packet.channel == .movement {
+            enqueueMovement(packet.payload, on: connection, remoteID: remoteID)
+        } else {
+            enqueueReliableSend(packet.payload, channel: packet.channel, on: connection, remoteID: remoteID)
         }
         return true
     }
@@ -253,17 +265,100 @@ final class IrohFabricPeer: ObservableObject {
             return false
         }
 
-        let previous = sendChain
-        sendChain = Task { @MainActor [weak self, weak connection] in
+        enqueueReliableSend(payload, channel: channel, on: connection, remoteID: remoteID)
+        return true
+    }
+
+    private func enqueueReliableSend(
+        _ payload: Data,
+        channel: IrohFabricChannel,
+        on connection: IrohFabricConnection,
+        remoteID: String
+    ) {
+        let queueChannel = channel == .control || channel == .inputEdges
+            ? UInt8.max
+            : channel.rawValue
+        let key = SendQueueKey(remoteID: remoteID, channel: queueChannel)
+        let token = UUID()
+        let previous = reliableSendTails[key]
+        let task = Task { @MainActor [weak self] in
             _ = await previous?.value
-            guard let connection else { return }
+            guard !Task.isCancelled else {
+                self?.finishReliableSend(key, token: token)
+                return
+            }
             do {
                 try await connection.send(payload, channel: channel)
             } catch {
-                self?.lastError = error.localizedDescription
+                if !Task.isCancelled {
+                    self?.lastError = error.localizedDescription
+                }
             }
+            self?.finishReliableSend(key, token: token)
         }
-        return true
+        reliableSendTails[key] = task
+        reliableSendTokens[key] = token
+        reliableSendTasks[key, default: [:]][token] = task
+    }
+
+    private func enqueueMovement(
+        _ payload: Data,
+        on connection: IrohFabricConnection,
+        remoteID: String
+    ) {
+        pendingMovements[remoteID] = PendingMovement(connection: connection, payload: payload)
+        guard movementSendTasks[remoteID] == nil else { return }
+
+        let token = UUID()
+        movementSendTokens[remoteID] = token
+        movementSendTasks[remoteID] = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self,
+                      let pending = self.pendingMovements.removeValue(forKey: remoteID) else {
+                    break
+                }
+                do {
+                    try await pending.connection.send(pending.payload, channel: .movement)
+                } catch {
+                    if !Task.isCancelled {
+                        self.lastError = error.localizedDescription
+                    }
+                }
+            }
+            self?.finishMovementSend(remoteID, token: token)
+        }
+    }
+
+    private func finishReliableSend(_ key: SendQueueKey, token: UUID) {
+        reliableSendTasks[key]?.removeValue(forKey: token)
+        if reliableSendTasks[key]?.isEmpty == true {
+            reliableSendTasks.removeValue(forKey: key)
+        }
+        guard reliableSendTokens[key] == token else { return }
+        reliableSendTokens.removeValue(forKey: key)
+        reliableSendTails.removeValue(forKey: key)
+    }
+
+    private func finishMovementSend(_ remoteID: String, token: UUID) {
+        guard movementSendTokens[remoteID] == token else { return }
+        movementSendTokens.removeValue(forKey: remoteID)
+        movementSendTasks.removeValue(forKey: remoteID)
+    }
+
+    private func cancelQueuedSends(for remoteID: String? = nil) {
+        for key in Array(reliableSendTasks.keys)
+        where remoteID == nil || key.remoteID == remoteID {
+            reliableSendTasks[key]?.values.forEach { $0.cancel() }
+            reliableSendTasks.removeValue(forKey: key)
+            reliableSendTails.removeValue(forKey: key)
+            reliableSendTokens.removeValue(forKey: key)
+        }
+        for id in Array(movementSendTasks.keys)
+        where remoteID == nil || id == remoteID {
+            movementSendTasks.removeValue(forKey: id)?.cancel()
+            movementSendTokens.removeValue(forKey: id)
+            pendingMovements.removeValue(forKey: id)
+        }
     }
 
     private var activeConnection: IrohFabricConnection? {
@@ -342,6 +437,7 @@ final class IrohFabricPeer: ObservableObject {
 
     private func removeConnection(_ id: String) {
         guard connections.removeValue(forKey: id) != nil else { return }
+        cancelQueuedSends(for: id)
         receiveTasks.removeValue(forKey: id)?.cancel()
         connectionCount = connections.count
         if activeRemoteID == id {

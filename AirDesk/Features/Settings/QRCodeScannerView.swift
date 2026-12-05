@@ -21,6 +21,8 @@ final class QRCodeScannerViewController: UIViewController, AVCaptureMetadataOutp
     private let sessionQueue = DispatchQueue(label: "com.airdesk.ios.pairing-scanner")
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var hasDeliveredCode = false
+    private var isViewVisible = false
+    private var isConfigured = false
     private let statusLabel = UILabel()
 
     override func viewDidLoad() {
@@ -32,11 +34,14 @@ final class QRCodeScannerViewController: UIViewController, AVCaptureMetadataOutp
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        isViewVisible = true
+        hasDeliveredCode = false
         startSessionIfNeeded()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        isViewVisible = false
         stopSession()
     }
 
@@ -80,46 +85,65 @@ final class QRCodeScannerViewController: UIViewController, AVCaptureMetadataOutp
     }
 
     private func configureSession() {
-        guard let device = AVCaptureDevice.default(for: .video),
-              let input = try? AVCaptureDeviceInput(device: device),
-              session.canAddInput(input) else {
-            statusLabel.text = "No camera is available for QR scanning."
-            return
-        }
-        session.beginConfiguration()
-        session.addInput(input)
+        sessionQueue.async { [weak self] in
+            guard let self, !self.isConfigured else { return }
+            guard let device = AVCaptureDevice.default(for: .video) else {
+                self.updateStatus("No camera is available for QR scanning.")
+                return
+            }
+            guard let input = try? AVCaptureDeviceInput(device: device),
+                  self.session.canAddInput(input) else {
+                self.updateStatus("The camera could not be configured for QR scanning.")
+                return
+            }
 
-        let output = AVCaptureMetadataOutput()
-        guard session.canAddOutput(output) else {
-            session.commitConfiguration()
-            statusLabel.text = "QR scanning is unavailable on this camera."
-            return
-        }
-        session.addOutput(output)
-        output.setMetadataObjectsDelegate(self, queue: .main)
-        output.metadataObjectTypes = [.qr]
-        session.commitConfiguration()
+            let output = AVCaptureMetadataOutput()
+            guard self.session.canAddOutput(output) else {
+                self.updateStatus("QR scanning is unavailable on this camera.")
+                return
+            }
 
-        let layer = AVCaptureVideoPreviewLayer(session: session)
-        layer.videoGravity = .resizeAspectFill
-        layer.frame = view.bounds
-        view.layer.insertSublayer(layer, at: 0)
-        previewLayer = layer
-        statusLabel.text = "Point the camera at the pairing QR code."
-        startSessionIfNeeded()
+            self.session.beginConfiguration()
+            self.session.addInput(input)
+            self.session.addOutput(output)
+            output.setMetadataObjectsDelegate(self, queue: .main)
+            output.metadataObjectTypes = [.qr]
+            self.session.commitConfiguration()
+            self.isConfigured = true
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let layer = AVCaptureVideoPreviewLayer(session: self.session)
+                layer.videoGravity = .resizeAspectFill
+                layer.frame = self.view.bounds
+                self.view.layer.insertSublayer(layer, at: 0)
+                self.previewLayer = layer
+                self.statusLabel.text = "Point the camera at the pairing QR code."
+                if self.isViewVisible {
+                    self.startSessionIfNeeded()
+                }
+            }
+        }
     }
 
     private func startSessionIfNeeded() {
-        guard previewLayer != nil, !session.isRunning else { return }
+        guard isViewVisible, previewLayer != nil else { return }
         sessionQueue.async { [weak self] in
-            self?.session.startRunning()
+            guard let self, self.isConfigured, !self.session.isRunning else { return }
+            self.session.startRunning()
         }
     }
 
     private func stopSession() {
-        guard session.isRunning else { return }
         sessionQueue.async { [weak self] in
-            self?.session.stopRunning()
+            guard let self, self.session.isRunning else { return }
+            self.session.stopRunning()
+        }
+    }
+
+    private func updateStatus(_ text: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.statusLabel.text = text
         }
     }
 

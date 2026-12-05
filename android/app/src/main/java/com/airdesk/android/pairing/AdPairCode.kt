@@ -351,6 +351,12 @@ object AdPairCodec {
             }
             return
         }
+        if (binding.kind == "iroh-endpoint") {
+            if (binding.value.isEmpty() || binding.value.length > 256 || binding.value != binding.value.trim()) {
+                fail(AdPairCodeErrorCode.INVALID_CODE, "invalid Iroh endpoint binding")
+            }
+            return
+        }
         fail(AdPairCodeErrorCode.INVALID_CODE, "unsupported pairing channel binding")
     }
 
