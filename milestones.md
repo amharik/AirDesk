@@ -20,7 +20,7 @@ This file is the implementation tracker. `docs/ADR.md` remains authoritative for
 - Track: Product implementation and universal-compute-fabric research proceed in parallel under feature-specific evidence gates; R6 is the broad architecture checkpoint, not a global blocker
 - Work item: the Android controller/display baseline builds and passes its unit/lint gates; ADFP now has a typed control header, additive fabric payload union, and the typed resource RPC surface (`ResourceOpCode` 100–115, attach/stat/walk/read/write/mknod/remove/rename/chmod/truncate/wstat) with generated Swift, TypeScript, Rust and Kotlin bindings; iOS and browser use Ed25519 with P-256 fallback while Android uses P-256, and all three have local registries, revocation propagation and pairing-offer validation; the browser has the AD-PAIR-1 canonical transcript, signature/binding checks, SAS and HKDF key schedule, plus an interactive RFC 9383 P-256 SPAKE2+ session validated against the RFC vector; iOS has a local device-capability catalog; the loopback browser endpoint host service, bundled display page with a single-threaded profile, generation-safe reconnect takeover and one-second view-only JPEG surface streaming, workspace host handoff/degraded mode, sync/merge/envelope and conflict corpus, matching browser/iOS AES-GCM sync envelopes with an Iroh `.sync` reliable channel, a persistent per-sender outbox/replay session, a native LWW/append-log/manual merge engine with manifest-to-host application, keychain-backed runtime wiring, the browser-compatible AD-PAIR-1 key schedule, native RFC 9383 SPAKE2+ over an isolated audited OpenSSL P-256 adapter, browser-compatible native scrypt registration, a native AD-PAIR-1 transcript/signature/session-key fixture, native QR/PIN challenge envelopes, a headless initiator/responder pairing coordinator and live PIN/QR pairing over a dedicated Iroh `.pairing` channel with SAS-gated activation, pending-until-SAS registry trust and Settings revoke/remove actions, collaboration roles/audit and remote-placement selection have tested foundations. The browser also has TLS exporter and DTLS certificate-hash binding helpers, COSE_Sign1 capability grant issuance/verification, bounded delegation attenuation, scoped leases, `cnf` proof-of-possession, signed monotonic revocation snapshots, provider-side request authorization, and grant/lease invalidation from distributed revocation snapshots. browser signaling transport integration, production revocation transport and native invocation enforcement, real network transports and remote execution remain unimplemented
 - Latest: Android now has native direct pairing over Iroh with an in-app QR scanner, QR-image host display, six-digit PIN host/controller entry and SAS confirmation; Puter has been removed from the runtime model, provider registry, surface loading, Pro copy, tests and bundled configuration.
-- Next: add a native macOS host target; qualify the live iOS↔Mac persistent-workspace journey, then Android↔Mac on physical devices; keep browser/Cast/remote-windowing outside the first vertical slice. Advance each feature only through its applicable evidence tier.
+- Next: extend the native macOS host MVP from durable local workspace creation/reopen into the foreground Wanix runtime, then qualify iOS↔Mac pairing/reattach and Android↔Mac on physical devices; keep browser/Cast/remote-windowing outside the first vertical slice. Advance each feature only through its applicable evidence tier.
 - Retained implementation state: `M0-03`, `RT-02`, `RT-03`, `RT-05`, `RT-06`, `APP-02`, `APP-05`, `IN-01`, `IN-04`, `IN-06`, `IN-07`, `INPUT-01`, `CAP-01`, `ID-03`, `PROTO-02`, `END-01`, `END-02`, `END-03`, `END-04`, `DISP-02` and `IN-02` are complete; `RT-04` is blocked on a native execution engine/package decision
 
 ## Verification status
@@ -150,9 +150,9 @@ Exit: endpoints present without authority; browser stays loopback-only in v1.
 | GROUP-02 | Collaboration permissions | In progress | GROUP-01 | Device-level roles, permissions, audit and revocation are tested; user identity and shared-document scopes remain pending |
 | GROUP-03 | Shared documents | Pending | GROUP-02 | CRDTs confined to shared documents |
 
-## M8 — Universal compute fabric research (research-first track)
+## M8 — Universal compute fabric research (parallel track)
 
-The active execution track is `docs/planning/universal-compute-fabric-research.md`. These tasks are research spikes, not product commitments; dependencies remain `Spike` under ADR-003 until the R6 decision.
+The research track in `docs/planning/universal-compute-fabric-research.md` proceeds alongside product work. These tasks are research spikes, not product commitments; dependencies remain `Spike` under ADR-003 until the R6 decision.
 
 | ID | Task | Status | Depends | Acceptance |
 | --- | --- | --- | --- | --- |
@@ -164,9 +164,21 @@ The active execution track is `docs/planning/universal-compute-fabric-research.m
 | RF-05 | Run checkpoint and cross-ISA feasibility | Research | RF-01 | Cooperative checkpoint, v86, elfconv and CheerpX results include fidelity, license and size; unkernel measured against S6 on 2026-11-30 (two passing runs: boot 94.6–110.9 ms, exec RTT p50 1.67–2.69 ms, `sudo apk add jq` 1.1 s, 200k-line sort 12.7 s) with a typed JSPI gate; snapshot save/resume and PTY resize remain to be measured; see ADR-029 (Proposed) and `docs/research/unkernel-evaluation-2026-11-30.md` |
 | RF-06 | Run remote-presentation feasibility | Pending | RF-01 | Xpra, IronRDP RAIL and macOS host results include latency, reattach and input-release behavior |
 | RF-07 | Build integrated walking skeleton | Pending | RF-02..RF-06 | Two devices, one workspace, one remote placement, one handoff/reconnect and one revoked capability demonstrated |
-| RF-08 | Record R6 architecture decision | Pending | RF-07 | Adopt, hybrid or stop decision updates ADRs and roadmap before product implementation resumes |
+| RF-08 | Record R6 architecture decision | Pending | RF-07 | Adopt, hybrid or stop decision updates ADRs and roadmap before broad fabric adoption or major architecture commitments |
 
 Exit: Q1–Q8 answered with evidence; scenario corpus has pass/fail results; R6 decision is recorded.
+
+## M9 — Native macOS workspace host
+
+This product track proceeds in parallel with M8 under the feature-specific evidence gates in `docs/planning/cross-platform-workspace-plan.md`.
+
+| ID | Task | Status | Depends | Acceptance |
+| --- | --- | --- | --- | --- |
+| MAC-01 | Native Mac app and durable local workspace home | In progress | WS-01, WS-02, HOST-01 | macOS app target creates and reopens a local manifest using the journaled store; recovery warnings and workspace sequence are visible; macOS CI builds and tests the host |
+| MAC-02 | Foreground Wanix runtime and shell lifecycle | Pending | MAC-01, RT-03 | Desktop runtime is owned by host lifecycle rather than a display window; runtime and recovery outcomes are reported truthfully |
+| MAC-03 | Mac identity, pairing and controller session | Pending | MAC-02, ID-01, XPORT-05 | iOS and Android can pair, control, reconnect and revoke against the Mac host without gaining workspace ownership |
+
+Exit: local Mac workspace state survives app relaunch and recovery; runtime hosting and remote-device claims remain gated until their respective tasks pass.
 
 ## Session log
 

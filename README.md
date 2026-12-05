@@ -16,6 +16,7 @@ The target runtime baseline is WASI 0.2 worlds; WASI 0.3 is an evaluation target
 
 | Area | Current state |
 | --- | --- |
+| macOS workspace host | Initial native local-workspace MVP in progress; runtime hosting and device pairing are not wired yet |
 | iPhone / iPad controller | Working |
 | Wanix desktop and WinBox windows | Working |
 | WTerm + Ghostty terminal | Working, default |

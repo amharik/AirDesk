@@ -128,6 +128,38 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.airdesk.ios.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: AirDesk
+  AirDeskMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: AirDeskMac
+      - path: AirDesk/Workspace/WorkspaceManifest.swift
+      - path: AirDesk/Workspace/WorkspaceHost.swift
+      - path: AirDesk/Workspace/WorkspaceStore.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.airdesk.mac
+        PRODUCT_NAME: AirDesk
+        PRODUCT_MODULE_NAME: AirDeskMac
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        ENABLE_APP_SANDBOX: YES
+        CODE_SIGN_ENTITLEMENTS: AirDeskMac/AirDeskMac.entitlements
+        SWIFT_EMIT_LOC_STRINGS: YES
+  AirDeskMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: AirDeskMacTests
+    dependencies:
+      - target: AirDeskMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.airdesk.mac.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/AirDesk.app/Contents/MacOS/AirDesk"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
   AirDesk:
     build:
@@ -152,3 +184,15 @@ schemes:
       gatherCoverageData: false
       targets:
         - AirDeskUITests
+
+  AirDeskMac:
+    build:
+      targets:
+        AirDeskMac: all
+        AirDeskMacTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - AirDeskMacTests

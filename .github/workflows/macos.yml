@@ -1,0 +1,56 @@
+name: macOS Host
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "AirDeskMac/**"
+      - "AirDeskMacTests/**"
+      - "AirDesk/Workspace/WorkspaceHost.swift"
+      - "AirDesk/Workspace/WorkspaceManifest.swift"
+      - "AirDesk/Workspace/WorkspaceStore.swift"
+      - "core/**"
+      - "scripts/build-core-apple.sh"
+      - "project.yml"
+      - ".github/workflows/macos.yml"
+  pull_request:
+    paths:
+      - "AirDeskMac/**"
+      - "AirDeskMacTests/**"
+      - "AirDesk/Workspace/WorkspaceHost.swift"
+      - "AirDesk/Workspace/WorkspaceManifest.swift"
+      - "AirDesk/Workspace/WorkspaceStore.swift"
+      - "core/**"
+      - "scripts/build-core-apple.sh"
+      - "project.yml"
+      - ".github/workflows/macos.yml"
+
+concurrency:
+  group: macos-host-${{ github.workflow_ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "16.4"
+      - run: brew install xcodegen
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.1"
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - name: Build the shared Apple package artifact
+        run: ./scripts/build-core-apple.sh
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build and test native Mac host
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project AirDesk.xcodeproj \
+            -scheme AirDeskMac \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO
