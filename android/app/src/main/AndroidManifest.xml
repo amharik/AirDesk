@@ -38,5 +38,11 @@
             android:exported="false"
             android:foregroundServiceType="remoteMessaging"
             android:stopWithTask="false" />
+
+        <service
+            android:name=".fabric.AndroidFabricService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging"
+            android:stopWithTask="false" />
     </application>
 </manifest>

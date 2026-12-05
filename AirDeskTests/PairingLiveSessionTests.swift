@@ -62,6 +62,8 @@ final class PairingLiveSessionTests: XCTestCase {
         XCTAssertEqual(controllerRegistry.peer(deviceId: hostIdentity.deviceId)?.displayLabel, "Host")
         XCTAssertTrue(hostRegistry.isTrusted(deviceId: controllerIdentity.deviceId))
         XCTAssertTrue(controllerRegistry.isTrusted(deviceId: hostIdentity.deviceId))
+        XCTAssertEqual(host.peerEndpointTicket, controllerPeer.ticket)
+        XCTAssertEqual(controller.peerEndpointTicket, hostPeer.ticket)
 
         await hostPeer.stop()
         await controllerPeer.stop()

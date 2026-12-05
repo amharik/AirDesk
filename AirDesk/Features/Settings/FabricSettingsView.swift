@@ -96,6 +96,8 @@ struct FabricSettingsView: View {
             if let relayURL = fabric.relayURL {
                 infoRow("Home relay", relayURL)
             }
+            Toggle("Enable fabric endpoint", isOn: $settings.fabricEnabled)
+                .tint(ADTheme.accent)
             if let error = fabric.lastError {
                 Text(error)
                     .font(.system(size: 12))
@@ -107,14 +109,18 @@ struct FabricSettingsView: View {
                     .foregroundStyle(ADTheme.accent)
             }
             Button {
-                Task {
-                    busy = true
-                    await environment.applyFabricSettings()
-                    busy = false
+                if !settings.fabricEnabled {
+                    settings.fabricEnabled = true
+                } else {
+                    Task {
+                        busy = true
+                        await environment.applyFabricSettings()
+                        busy = false
+                    }
                 }
             } label: {
                 Label(
-                    settings.fabricEnabled ? "Restart endpoint" : "Start endpoint",
+                    settings.fabricEnabled ? "Restart endpoint" : "Enable endpoint",
                     systemImage: "arrow.triangle.2.circlepath"
                 )
             }
@@ -123,7 +129,7 @@ struct FabricSettingsView: View {
         } header: {
             header("Endpoint")
         } footer: {
-            Text("Iroh binds a native endpoint only when enabled. Direct addresses are preferred; relay use is never implicit.")
+            Text("Enable the endpoint to reconnect to trusted peers saved after verified pairing. On iOS the endpoint is available only while AirDesk is running in the foreground; iOS may suspend network activity in the background. Direct addresses are preferred; relay use is never implicit.")
         }
         .listRowBackground(rowBackground)
     }

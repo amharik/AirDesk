@@ -112,6 +112,22 @@ struct MacWorkspaceHomeView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
+                Toggle(
+                    "Launch AirDesk at login",
+                    isOn: Binding(
+                        get: { model.launchAtLoginEnabled },
+                        set: { model.setLaunchAtLogin($0) }
+                    )
+                )
+                .accessibilityIdentifier("launch-at-login-toggle")
+                Text("Reopens this local workspace after you sign in. macOS may ask you to approve it in System Settings → General → Login Items.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 4)
+
+            VStack(alignment: .leading, spacing: 6) {
                 Text("Local storage")
                     .font(.subheadline.weight(.medium))
                 Text(model.storageDescription)

@@ -280,13 +280,18 @@ class IrohFabricPeer(
     private val appContext = context.applicationContext
     private val configuredIdentitySeed = identitySeed
     private var loadedIdentitySeed: ByteArray? = null
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val incoming = Channel<IrohFabricConnection>(Channel.BUFFERED)
-    val incomingConnections: Flow<IrohFabricConnection> = incoming.receiveAsFlow()
+    private var scope = newScope()
+    private var incoming = Channel<IrohFabricConnection>(Channel.BUFFERED)
+    val incomingConnections: Flow<IrohFabricConnection>
+        get() = incoming.receiveAsFlow()
     private var endpoint: Endpoint? = null
     private var acceptJob: Job? = null
 
     suspend fun start(): IrohFabricEndpointInfo = withContext(Dispatchers.IO) {
+        if (scope.coroutineContext[Job]?.isActive != true) {
+            scope = newScope()
+            incoming = Channel(Channel.BUFFERED)
+        }
         endpoint?.let { return@withContext info(it) }
         val identitySeed = configuredIdentitySeed ?: loadedIdentitySeed ?: IrohIdentityStore(appContext).loadOrCreate().also { loadedIdentitySeed = it }
         require(identitySeed.size == 32) { "Iroh identity must be a 32-byte secret" }
@@ -341,6 +346,8 @@ class IrohFabricPeer(
         }
         incoming.close()
     }
+
+    private fun newScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun info(bound: Endpoint): IrohFabricEndpointInfo {
         val address = bound.addr()

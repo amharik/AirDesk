@@ -1,5 +1,10 @@
 package com.airdesk.android.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +23,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.airdesk.android.AppViewModel
@@ -50,6 +58,7 @@ fun SettingsScreen(viewModel: AppViewModel) {
 
     LaunchedEffect(Unit) {
         viewModel.ensureRemoteTerminalService()
+        viewModel.refreshFabricAvailability()
     }
 
     when (SettingsPage.valueOf(page)) {
@@ -96,6 +105,17 @@ private fun SettingsRoot(
     onOpenHelp: () -> Unit,
     onOpenRemote: () -> Unit,
 ) {
+    val context = LocalContext.current
+    var enableAfterNotificationPermission by remember { mutableStateOf(false) }
+    val notificationPermissionRequest = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted && enableAfterNotificationPermission) {
+            viewModel.setFabricAvailabilityEnabled(true)
+        }
+        enableAfterNotificationPermission = false
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -112,6 +132,48 @@ private fun SettingsRoot(
             LabeledValue(
                 label = "Name",
                 value = viewModel.identity?.displayName?.takeIf { it.isNotBlank() } ?: "This device",
+            )
+        }
+
+        SectionCard(title = "Device fabric") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Keep this device available", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (viewModel.fabricAvailabilityEnabled) {
+                            "On · foreground service"
+                        } else {
+                            "Off · endpoint stops with the app"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = viewModel.fabricAvailabilityEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS,
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            enableAfterNotificationPermission = true
+                            notificationPermissionRequest.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            viewModel.setFabricAvailabilityEnabled(enabled)
+                        }
+                    },
+                )
+            }
+            Text(
+                "When on, Android keeps the direct-only Iroh endpoint running in a foreground service and shows a persistent notification. Android can still limit or stop background work.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 

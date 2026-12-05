@@ -32,8 +32,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
-        AppEnvironment.shared.capabilityCatalog.reload()
-        AppEnvironment.shared.session.sceneBecameActive()
+        let environment = AppEnvironment.shared
+        environment.capabilityCatalog.reload()
+        environment.sceneDidBecomeActive()
     }
 
     func sceneWillResignActive(_ scene: UIScene) {

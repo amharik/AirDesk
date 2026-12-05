@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import ServiceManagement
 
 @MainActor
 final class MacWorkspaceModel: ObservableObject {
@@ -7,6 +8,7 @@ final class MacWorkspaceModel: ObservableObject {
     @Published private(set) var recoveryMessage: String?
     @Published private(set) var bootstrapError: String?
     @Published var errorMessage: String?
+    @Published private(set) var launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
 
     let hostName: String
     let storageDescription = "Application Support/AirDesk/Workspace"
@@ -84,6 +86,21 @@ final class MacWorkspaceModel: ObservableObject {
             recoveryMessage = store?.lastRecoveryWarning?.localizedDescription
             errorMessage = nil
         } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
+            errorMessage = nil
+        } catch {
+            launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
             errorMessage = error.localizedDescription
         }
     }

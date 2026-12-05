@@ -33,6 +33,7 @@ import com.airdesk.android.pairing.PairingResult
 import com.airdesk.android.pairing.PeerRecord
 import com.airdesk.android.protocol.AdfpProtocol
 import com.airdesk.android.protocol.AdfpSelfTestResult
+import com.airdesk.android.fabric.AndroidFabricService
 import com.airdesk.android.remote.AndroidSSHService
 import com.airdesk.android.remote.RemoteSSHContext
 import com.airdesk.android.remote.RemoteSSHLease
@@ -52,6 +53,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val windowProjections = WindowProjectionRegistry()
 
     var coreCutover by mutableStateOf(container.coreCutover.snapshot())
+        private set
+
+    var fabricAvailabilityEnabled by mutableStateOf(
+        application.getSharedPreferences("airdesk_state", Context.MODE_PRIVATE)
+            .getBoolean(FABRIC_AVAILABILITY_ENABLED, false),
+    )
         private set
 
     var remoteTerminalProfile by mutableStateOf(RemoteTerminalProfileDraft())
@@ -128,6 +135,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun ensureRemoteTerminalService() {
         if (remoteTerminalService == null) {
             bindRemoteTerminalService()
+        }
+    }
+
+    fun refreshFabricAvailability() {
+        fabricAvailabilityEnabled = getApplication<Application>()
+            .getSharedPreferences("airdesk_state", Context.MODE_PRIVATE)
+            .getBoolean(FABRIC_AVAILABILITY_ENABLED, false)
+    }
+
+    fun setFabricAvailabilityEnabled(enabled: Boolean) {
+        if (fabricAvailabilityEnabled == enabled) return
+        fabricAvailabilityEnabled = enabled
+        getApplication<Application>()
+            .getSharedPreferences("airdesk_state", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(FABRIC_AVAILABILITY_ENABLED, enabled)
+            .apply()
+        if (enabled) {
+            AndroidFabricService.start(getApplication())
+        } else {
+            AndroidFabricService.stop(getApplication())
         }
     }
 
@@ -520,6 +548,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        private const val FABRIC_AVAILABILITY_ENABLED = "fabric_availability_enabled"
         private const val REMOTE_TERMINAL_APPLICATION_ID = "terminal"
         private const val REMOTE_TERMINAL_LEASE_MILLIS = 8L * 60 * 60 * 1_000
     }

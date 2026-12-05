@@ -78,6 +78,27 @@ final class IrohFabricPeerTests: XCTestCase {
         await fulfillment(of: [pairingReceived], timeout: 5)
     }
 
+    func testConnectRejectsUnexpectedEndpointIdentity() async throws {
+        let host = IrohFabricPeer(identitySeed: Data(repeating: 0x35, count: 32))
+        let controller = IrohFabricPeer(identitySeed: Data(repeating: 0x45, count: 32))
+        await host.start(relayPolicy: .directOnly)
+        await controller.start(relayPolicy: .directOnly)
+        defer {
+            Task { @MainActor in
+                await host.stop()
+                await controller.stop()
+            }
+        }
+
+        do {
+            try await controller.connect(to: host.ticket, expectedEndpointID: "unexpected-endpoint")
+            XCTFail("Expected an endpoint identity mismatch")
+        } catch {
+            XCTAssertEqual(error as? IrohFabricError, .endpointIdentityMismatch)
+        }
+        XCTAssertFalse(controller.isConnected)
+    }
+
     func testPairingRepliesToIncomingPeerWhileAnotherConnectionIsActive() async throws {
         let host = IrohFabricPeer(identitySeed: Data(repeating: 0x55, count: 32))
         let controller = IrohFabricPeer(identitySeed: Data(repeating: 0x66, count: 32))

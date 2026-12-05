@@ -59,6 +59,8 @@ final class AppEnvironment: ObservableObject {
     private(set) var terminalHost: FabricTerminalHost?
     private var workspaceBootstrapKey: SymmetricKey?
     private var pendingKeyGrants: [String: Data] = [:]
+    private let trustedPeerReconnectStore = TrustedPeerReconnectStore()
+    private var trustedPeerReconnectTask: Task<Void, Never>?
     private var bootstrapped = false
     private var cancellables = Set<AnyCancellable>()
     #if DEBUG
@@ -204,10 +206,11 @@ final class AppEnvironment: ObservableObject {
             guard sent else { throw AirdeskdTransportError.notConnected }
         }
         fabric.onPeerConnected = { [weak self] remoteEndpointID in
-            self?.session.fabricPeerDidConnect(remoteEndpointID)
-            self?.workspaceSyncRuntime?.peerDidConnect()
-            self?.sendPendingWorkspaceKeyGrant(to: remoteEndpointID)
-            self?.sendPendingWorkspaceKeyRotation(to: remoteEndpointID)
+            guard let self, self.isTrustedFabricEndpoint(remoteEndpointID) else { return }
+            self.session.fabricPeerDidConnect(remoteEndpointID)
+            self.workspaceSyncRuntime?.peerDidConnect()
+            self.sendPendingWorkspaceKeyGrant(to: remoteEndpointID)
+            self.sendPendingWorkspaceKeyRotation(to: remoteEndpointID)
         }
         fabric.onPeerDisconnected = { [weak self] remoteEndpointID in
             self?.session.fabricPeerDidDisconnect(remoteEndpointID)
@@ -239,7 +242,10 @@ final class AppEnvironment: ObservableObject {
                     guard let self else { return }
                     if enabled {
                         await self.fabric.start(relayPolicy: self.settings.fabricRelayPolicy)
+                        self.reconnectTrustedPeers()
                     } else {
+                        self.trustedPeerReconnectTask?.cancel()
+                        self.trustedPeerReconnectTask = nil
                         await self.fabric.stop()
                     }
                     self.session.fabricSettingsDidChange()
@@ -276,7 +282,8 @@ final class AppEnvironment: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] phase in
                 guard let self, phase == .ready,
-                      let remoteEndpointID = self.fabric.remoteEndpointID else { return }
+                      let remoteEndpointID = self.fabric.remoteEndpointID,
+                      self.isTrustedFabricEndpoint(remoteEndpointID) else { return }
                 self.session.fabricPeerDidConnect(remoteEndpointID)
             }
             .store(in: &cancellables)
@@ -285,6 +292,7 @@ final class AppEnvironment: ObservableObject {
             Task { @MainActor in
                 await fabric.start(relayPolicy: settings.fabricRelayPolicy)
                 session.fabricSettingsDidChange()
+                reconnectTrustedPeers()
             }
         }
 
@@ -459,10 +467,101 @@ final class AppEnvironment: ObservableObject {
                 await fabric.stop()
                 await fabric.start(relayPolicy: policy)
             }
+            reconnectTrustedPeers()
         } else {
+            trustedPeerReconnectTask?.cancel()
+            trustedPeerReconnectTask = nil
             await fabric.stop()
         }
         session.fabricSettingsDidChange()
+    }
+
+    func sceneDidBecomeActive() {
+        session.sceneBecameActive()
+        reconnectTrustedPeers()
+    }
+
+    @discardableResult
+    func saveTrustedPeerReconnectTicket(
+        _ ticket: String?,
+        deviceId: String?,
+        endpointId: String?
+    ) throws -> Bool {
+        guard let ticket, let deviceId, let endpointId,
+              let deviceRegistry,
+              deviceRegistry.isTrusted(deviceId: deviceId),
+              deviceRegistry.peer(deviceId: deviceId)?.endpointId == endpointId else {
+            return false
+        }
+        try trustedPeerReconnectStore.save(
+            ticket: ticket,
+            deviceId: deviceId,
+            endpointId: endpointId
+        )
+        return true
+    }
+
+    func removePairedDevice(deviceId: String) throws {
+        guard let deviceRegistry else {
+            throw DeviceRegistryError.peerNotFound(deviceId)
+        }
+        try deviceRegistry.remove(deviceId: deviceId)
+        trustedPeerReconnectStore.remove(deviceId: deviceId)
+    }
+
+    func trustedPeerDidConfirm(endpointId: String?) {
+        guard let endpointId,
+              isTrustedFabricEndpoint(endpointId),
+              fabric.isConnected(to: endpointId) else { return }
+        session.fabricPeerDidConnect(endpointId)
+        workspaceSyncRuntime?.peerDidConnect()
+        sendPendingWorkspaceKeyGrant(to: endpointId)
+        sendPendingWorkspaceKeyRotation(to: endpointId)
+    }
+
+    private func isTrustedFabricEndpoint(_ endpointId: String) -> Bool {
+        deviceRegistry?.peers.contains(where: {
+            $0.endpointId == endpointId && $0.trustState == .trusted
+        }) == true
+    }
+
+    private func reconnectTrustedPeers() {
+        guard settings.fabricEnabled,
+              trustedPeerReconnectTask == nil,
+              let deviceRegistry else { return }
+
+        trustedPeerReconnectTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.trustedPeerReconnectTask = nil }
+
+            if self.fabric.state == .stopped || self.fabric.state == .failed {
+                await self.fabric.start(relayPolicy: self.settings.fabricRelayPolicy)
+            }
+            guard self.settings.fabricEnabled,
+                  self.fabric.state == .ready || self.fabric.state == .connected else { return }
+
+            for record in deviceRegistry.peers where record.trustState == .trusted {
+                guard !Task.isCancelled,
+                      let endpointId = record.endpointId,
+                      !self.fabric.isConnected(to: endpointId) else { continue }
+                let ticket: String
+                do {
+                    guard let savedTicket = try self.trustedPeerReconnectStore.ticket(
+                        deviceId: record.deviceId,
+                        expectedEndpointId: endpointId
+                    ) else { continue }
+                    ticket = savedTicket
+                } catch {
+                    continue
+                }
+                do {
+                    try await self.fabric.connect(to: ticket, expectedEndpointID: endpointId)
+                } catch {
+                    // A failed or stale ticket is retried on the next foreground activation.
+                }
+            }
+            self.session.fabricSettingsDidChange()
+        }
     }
 
     private func bootstrapWorkspace() {
@@ -516,6 +615,10 @@ final class AppEnvironment: ObservableObject {
             deviceId: deviceId,
             reason: "Revoked from Settings"
         )
+        trustedPeerReconnectStore.remove(deviceId: deviceId)
+        if let endpointId = record.endpointId {
+            fabric.disconnect(from: endpointId)
+        }
         try workspaceSyncRuntime?.revokeSender(deviceId)
         try rotateWorkspaceSyncKey(revoking: deviceId)
         return record

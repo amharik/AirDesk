@@ -35,6 +35,7 @@ final class AdPairLiveSession: ObservableObject {
     @Published private(set) var pin: String?
     @Published private(set) var shortAuthenticationString: String?
     @Published private(set) var peerDeviceId: String?
+    @Published private(set) var peerEndpointTicket: String?
     @Published private(set) var lastError: String?
 
     private let identity: DeviceIdentity
@@ -129,7 +130,11 @@ final class AdPairLiveSession: ObservableObject {
                 throw AdPairError.invalidHint
             }
             try await ensurePeerReady(requireTicket: false)
-            try await peer.connect(to: ticket)
+            try await peer.connect(
+                to: ticket,
+                expectedEndpointID: parsed.offer.channelBinding.value
+            )
+            peerEndpointTicket = ticket
             guard peer.remoteEndpointID == parsed.offer.channelBinding.value else {
                 throw AdPairError.bindingMismatch
             }
@@ -189,6 +194,7 @@ final class AdPairLiveSession: ObservableObject {
         pin = nil
         shortAuthenticationString = nil
         peerDeviceId = nil
+        peerEndpointTicket = nil
         lastError = nil
         state = .idle
     }
@@ -234,7 +240,9 @@ final class AdPairLiveSession: ObservableObject {
                       let response = message.response else {
                     throw AdPairLiveError.invalidState
                 }
+                let responsePayload = try JSONDecoder().decode(AdPairPayload.self, from: response)
                 let share = try coordinator.acceptResponse(response)
+                peerEndpointTicket = responsePayload.endpointHint
                 try send(try AdPairWireMessage.share(share))
                 state = .awaitingVerifierResponse
             case (.controller, .share):

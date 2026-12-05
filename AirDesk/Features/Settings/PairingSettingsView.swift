@@ -536,6 +536,19 @@ struct PairingSettingsView: View {
         errorMessage = nil
         do {
             let keys = try session.confirmShortAuthenticationString(verificationCode)
+            environment.trustedPeerDidConfirm(endpointId: session.remoteEndpointID)
+            var reconnectCredentialSaved = false
+            var reconnectSaveError: String?
+            do {
+                reconnectCredentialSaved = try environment.saveTrustedPeerReconnectTicket(
+                    session.isHost ? nil : session.peerEndpointTicket,
+                    deviceId: session.peerDeviceId,
+                    endpointId: session.remoteEndpointID
+                )
+            } catch {
+                reconnectSaveError = error.localizedDescription
+            }
+
             do {
                 if session.isHost {
                     guard let endpointID = session.remoteEndpointID else {
@@ -558,7 +571,15 @@ struct PairingSettingsView: View {
                         hostDeviceId: hostDeviceId
                     )
                 }
-                notice = "Pairing verified and workspace sync activated."
+                if let reconnectSaveError {
+                    notice = "Pairing verified and workspace sync activated. Reconnect could not be saved: \(reconnectSaveError)"
+                } else if reconnectCredentialSaved {
+                    notice = "Pairing verified, workspace sync activated, and trusted-peer reconnect saved securely."
+                } else if session.isHost {
+                    notice = "Pairing verified. This host will accept trusted controllers while its endpoint is enabled."
+                } else {
+                    notice = "Pairing verified and workspace sync activated. Reconnect details were not available to save."
+                }
             } catch {
                 notice = "Pairing verified. Workspace sync is unavailable: \(error.localizedDescription)"
             }
@@ -585,7 +606,7 @@ struct PairingSettingsView: View {
             guard let registry = environment.deviceRegistry else {
                 throw DeviceRegistryError.peerNotFound(record.deviceId)
             }
-            try registry.remove(deviceId: record.deviceId)
+            try environment.removePairedDevice(deviceId: record.deviceId)
             notice = "Removed \(record.displayLabel) from this device."
             errorMessage = nil
             refreshPeers()

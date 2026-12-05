@@ -137,7 +137,7 @@ final class IrohFabricPeer: ObservableObject {
         state = .stopped
     }
 
-    func connect(to ticket: String) async throws {
+    func connect(to ticket: String, expectedEndpointID: String? = nil) async throws {
         guard let transport else { throw IrohFabricError.notStarted }
         let trimmed = ticket.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw IrohFabricError.invalidTicket }
@@ -146,12 +146,26 @@ final class IrohFabricPeer: ObservableObject {
         lastError = nil
         do {
             let connection = try await transport.connect(ticket: trimmed)
+            if let expectedEndpointID, connection.remoteEndpointID != expectedEndpointID {
+                connection.close()
+                throw IrohFabricError.endpointIdentityMismatch
+            }
             adopt(connection, isOutgoing: true)
         } catch {
             state = transportStateAfterFailure()
             lastError = error.localizedDescription
             throw error
         }
+    }
+
+    func isConnected(to endpointID: String) -> Bool {
+        connections[endpointID] != nil
+    }
+
+    func disconnect(from endpointID: String) {
+        guard let connection = connections[endpointID] else { return }
+        connection.close()
+        removeConnection(endpointID)
     }
 
     func disconnect() {

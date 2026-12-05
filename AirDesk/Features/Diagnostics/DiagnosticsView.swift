@@ -20,6 +20,9 @@ struct DiagnosticsView: View {
                 performanceSection
                 runtimeSection
                 transitionsSection
+                #if DEBUG
+                developerResourcesSection
+                #endif
                 privacySection
             }
             .scrollContentBackground(.hidden)
@@ -226,6 +229,36 @@ struct DiagnosticsView: View {
         }
         .listRowBackground(rowBackground)
     }
+
+    #if DEBUG
+    private var developerResourcesSection: some View {
+        Section {
+            NavigationLink {
+                ImplementationHandoverView()
+            } label: {
+                Label {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Implementation handover")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.86))
+                        Text("Cross-platform status and validation checklist")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(ADTheme.textTertiary)
+                    }
+                } icon: {
+                    Image(systemName: "doc.text")
+                        .foregroundStyle(ADTheme.accent)
+                }
+            }
+            .accessibilityIdentifier("implementation-handover-link")
+        } header: {
+            sectionHeader("Developer resources")
+        } footer: {
+            Text("Internal project handover notes. Available in development builds only.")
+        }
+        .listRowBackground(rowBackground)
+    }
+    #endif
 
     private var privacySection: some View {
         Section {

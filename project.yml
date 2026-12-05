@@ -57,6 +57,8 @@ targets:
         type: folder
       - path: AirDesk/Resources/Assets.xcassets
         buildPhase: resources
+      - path: docs/planning/implementation-handover.md
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.airdesk.ios
