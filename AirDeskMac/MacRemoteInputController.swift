@@ -81,13 +81,18 @@ final class MacRemoteInputController {
     }
 
     func isAuthorized(endpointID: String) -> Bool {
-        guard endpointID == grantedEndpointID,
-              connectedEndpointIDs.contains(endpointID),
-              let deviceID = grantedDeviceID,
-              let record = registry.peer(deviceId: deviceID) else {
+        guard let grantedEndpointID,
+              let deviceID = grantedDeviceID else {
             return false
         }
-        return record.trustState == .trusted && record.endpointId == endpointID
+        guard connectedEndpointIDs.contains(grantedEndpointID),
+              let record = registry.peer(deviceId: deviceID),
+              record.trustState == .trusted,
+              record.endpointId == grantedEndpointID else {
+            reclaimControl()
+            return false
+        }
+        return endpointID == grantedEndpointID
     }
 
     func receive(endpointID: String, message: IrohFabricMessage) {
@@ -168,7 +173,7 @@ final class MacRemoteInputController {
             pointerIsDown = false
             return
         }
-        var sequence = (lastReliableSequenceBySession[currentInputSession] ?? 0) + 1
+        var sequence = Self.nextReleaseSequence(after: lastReliableSequenceBySession[currentInputSession] ?? 0)
         var events: [InputEvent] = []
         for key in heldKeys.sorted() {
             events.append(InputEvent.make(
@@ -178,7 +183,7 @@ final class MacRemoteInputController {
                 seq: sequence,
                 key: key
             ))
-            sequence += 1
+            sequence = Self.nextReleaseSequence(after: sequence)
         }
         for button in heldButtons.sorted() {
             events.append(InputEvent.make(
@@ -190,7 +195,7 @@ final class MacRemoteInputController {
                 y: lastPointer.y,
                 button: button
             ))
-            sequence += 1
+            sequence = Self.nextReleaseSequence(after: sequence)
         }
         if pointerIsDown {
             events.append(InputEvent.make(
@@ -204,6 +209,10 @@ final class MacRemoteInputController {
         heldKeys.removeAll()
         heldButtons.removeAll()
         pointerIsDown = false
+    }
+
+    private static func nextReleaseSequence(after sequence: Int) -> Int {
+        sequence == Int.max ? 0 : sequence + 1
     }
 
     private func clearInputState() {

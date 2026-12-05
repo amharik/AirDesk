@@ -193,13 +193,147 @@ final class MacRemoteInputControllerTests: XCTestCase {
         XCTAssertEqual(delivered.last?.x, 0.8)
     }
 
+    func testEnvelopeRequiresGrantedEndpointAndControllerRole() throws {
+        let identity = try DeviceIdentity()
+        let endpointID = "authorized-endpoint"
+        let registry = try makeRegistry([
+            PairedPeerRecord(
+                deviceId: identity.deviceId,
+                displayLabel: "Controller",
+                publicKeySPKI: identity.spki,
+                endpointId: endpointID,
+                trustState: .trusted,
+                pairedAt: Date()
+            )
+        ])
+        var delivered: [InputEvent] = []
+        let router = MacRemoteInputController(
+            registry: registry,
+            deliver: { delivered.append($0); return true },
+            release: { _ in }
+        )
+        router.updateConnectedEndpoints([endpointID])
+        try router.grantControl(deviceID: identity.deviceId)
+
+        let event = InputEvent.make(
+            .keyDown,
+            sessionId: "controller-session",
+            generation: 1,
+            seq: 1,
+            key: "a"
+        )
+        let wrongSender = try encodedInput(
+            event,
+            endpointID: endpointID,
+            senderDeviceID: "other-endpoint"
+        )
+        let wrongRole = try encodedInput(event, endpointID: endpointID, senderRole: 2)
+        let validEnvelope = try encodedInput(event, endpointID: endpointID)
+        router.receive(endpointID: endpointID, message: .reliable(channel: .inputEdges, payload: wrongSender))
+        router.receive(endpointID: endpointID, message: .reliable(channel: .inputEdges, payload: wrongRole))
+        router.receive(endpointID: "other-endpoint", message: .reliable(channel: .inputEdges, payload: validEnvelope))
+
+        XCTAssertTrue(delivered.isEmpty)
+    }
+
+    func testRegistryRevocationReclaimsControlAndReleasesHeldKeys() throws {
+        let identity = try DeviceIdentity()
+        let endpointID = "revoked-controller"
+        let registry = try makeRegistry([
+            PairedPeerRecord(
+                deviceId: identity.deviceId,
+                displayLabel: "Controller",
+                publicKeySPKI: identity.spki,
+                endpointId: endpointID,
+                trustState: .trusted,
+                pairedAt: Date()
+            )
+        ])
+        var delivered: [InputEvent] = []
+        var released: [InputEvent] = []
+        let router = MacRemoteInputController(
+            registry: registry,
+            deliver: { delivered.append($0); return true },
+            release: { released.append(contentsOf: $0) }
+        )
+        router.updateConnectedEndpoints([endpointID])
+        try router.grantControl(deviceID: identity.deviceId)
+
+        let keyDown = InputEvent.make(
+            .keyDown,
+            sessionId: "controller-session",
+            generation: 1,
+            seq: 4,
+            key: "a"
+        )
+        let downPayload = try encodedInput(keyDown, endpointID: endpointID)
+        router.receive(endpointID: endpointID, message: .reliable(channel: .inputEdges, payload: downPayload))
+        _ = try registry.revoke(deviceId: identity.deviceId, reason: "test revocation")
+
+        let keyUp = InputEvent.make(
+            .keyUp,
+            sessionId: "controller-session",
+            generation: 1,
+            seq: 5,
+            key: "a"
+        )
+        let upPayload = try encodedInput(keyUp, endpointID: endpointID)
+        router.receive(endpointID: endpointID, message: .reliable(channel: .inputEdges, payload: upPayload))
+
+        XCTAssertNil(router.grantedDeviceID)
+        XCTAssertEqual(delivered.map(\.type), [.keyDown])
+        XCTAssertEqual(released.map(\.type), [.keyUp])
+    }
+
+    func testReleasingHeldInputAtMaximumWireSequenceAdvancesSafely() throws {
+        let identity = try DeviceIdentity()
+        let endpointID = "sequence-limit-controller"
+        let registry = try makeRegistry([
+            PairedPeerRecord(
+                deviceId: identity.deviceId,
+                displayLabel: "Controller",
+                publicKeySPKI: identity.spki,
+                endpointId: endpointID,
+                trustState: .trusted,
+                pairedAt: Date()
+            )
+        ])
+        var released: [InputEvent] = []
+        let router = MacRemoteInputController(
+            registry: registry,
+            deliver: { _ in true },
+            release: { released.append(contentsOf: $0) }
+        )
+        router.updateConnectedEndpoints([endpointID])
+        try router.grantControl(deviceID: identity.deviceId)
+
+        let keyDown = InputEvent.make(
+            .keyDown,
+            sessionId: "controller-session",
+            generation: 1,
+            seq: Int(UInt32.max),
+            key: "a"
+        )
+        let payload = try encodedInput(keyDown, endpointID: endpointID)
+        router.receive(endpointID: endpointID, message: .reliable(channel: .inputEdges, payload: payload))
+        router.reclaimControl()
+
+        XCTAssertEqual(released.map(\.type), [.keyUp])
+        XCTAssertEqual(released.first?.seq, Int(UInt32.max) + 1)
+    }
+
     private func makeRegistry(_ records: [PairedPeerRecord]) throws -> DeviceRegistry {
         let registry = try DeviceRegistry(storage: InMemoryRegistryStorage())
         for record in records { try registry.upsert(record) }
         return registry
     }
 
-    private func encodedInput(_ event: InputEvent, endpointID: String) throws -> Data {
+    private func encodedInput(
+        _ event: InputEvent,
+        endpointID: String,
+        senderDeviceID: String? = nil,
+        senderRole: Int = 1
+    ) throws -> Data {
         let nowMillis = UInt64(Date().timeIntervalSince1970 * 1000)
         var payload: [String: Any] = [
             "version": event.version,
@@ -225,8 +359,8 @@ final class MacRemoteInputControllerTests: XCTestCase {
         let envelope: [String: Any] = [
             "header": [
                 "messageId": UUID().uuidString.lowercased(),
-                "senderDeviceId": endpointID,
-                "senderRole": 1,
+                "senderDeviceId": senderDeviceID ?? endpointID,
+                "senderRole": senderRole,
                 "correlationId": event.sessionId,
                 "idempotencyKey": "\(event.sessionId):\(event.generation ?? 0):\(event.seq)",
                 "expiresAt": String(nowMillis + 30_000)
