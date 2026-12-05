@@ -37,6 +37,7 @@ final class MacWanixRuntime: NSObject, ObservableObject, WKNavigationDelegate {
     private var preferredPort: UInt16 = 0
     private var recoveryAttempts = 0
     private var readyTimeoutTask: Task<Void, Never>?
+    private var remoteInputSequence = 0
 
     override init() {
         let contentController = WKUserContentController()
@@ -68,6 +69,7 @@ final class MacWanixRuntime: NSObject, ObservableObject, WKNavigationDelegate {
 
     func stop() {
         generation += 1
+        remoteInputSequence = 0
         readyTimeoutTask?.cancel()
         readyTimeoutTask = nil
         sessionId = ""
@@ -77,6 +79,22 @@ final class MacWanixRuntime: NSObject, ObservableObject, WKNavigationDelegate {
             webView.load(URLRequest(url: blankURL))
         }
         updateState(.stopped)
+    }
+
+    @discardableResult
+    func sendRemoteInput(_ remoteEvent: InputEvent) -> Bool {
+        guard state == .running, !sessionId.isEmpty,
+              let eventData = Self.remoteInputData(remoteEvent, sessionId: sessionId, generation: generation, sequence: nextRemoteInputSequence()) else {
+            return false
+        }
+        let encoded = eventData.base64EncodedString()
+        let script = "window.AirDeskBridge && window.AirDeskBridge.receive(JSON.parse(atob('\(encoded)')));"
+        webView.evaluateJavaScript(script)
+        return true
+    }
+
+    func releaseRemoteInput(_ events: [InputEvent]) {
+        for event in events { _ = sendRemoteInput(event) }
     }
 
     func attach(to container: NSView) {
@@ -133,6 +151,7 @@ final class MacWanixRuntime: NSObject, ObservableObject, WKNavigationDelegate {
 
     private func beginLoad(recovering: Bool) {
         generation += 1
+        remoteInputSequence = 0
         let loadGeneration = generation
         sessionId = UUID().uuidString.lowercased()
         errorMessage = nil
@@ -237,6 +256,25 @@ final class MacWanixRuntime: NSObject, ObservableObject, WKNavigationDelegate {
         readyTimeoutTask = nil
         errorMessage = message
         updateState(.failed)
+    }
+
+    private func nextRemoteInputSequence() -> Int {
+        remoteInputSequence = remoteInputSequence == Int.max ? 1 : remoteInputSequence + 1
+        return remoteInputSequence
+    }
+
+    private static func remoteInputData(
+        _ remoteEvent: InputEvent,
+        sessionId: String,
+        generation: Int,
+        sequence: Int
+    ) -> Data? {
+        var event = remoteEvent
+        event.sessionId = sessionId
+        event.generation = generation
+        event.seq = sequence
+        guard (try? event.validated()) != nil else { return nil }
+        return try? JSONEncoder().encode(event)
     }
 
     private func updateState(_ state: MacDesktopRuntimeState) {

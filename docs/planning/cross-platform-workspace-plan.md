@@ -9,7 +9,7 @@
 
 - **iOS/iPadOS:** The native iOS app hosts the Wanix desktop and provides touch, keyboard, external-display, pairing and workspace foundations. Its onboarding still presents primarily as a display/controller flow.
 - **Android:** A separate Compose project with a local WebView desktop, trackpad/input, pairing and SSH foundations. It is not yet a physically qualified workspace client; pairing and workspace surfaces are still development-oriented.
-- **macOS:** A native `AirDeskMac` app target and CI lane exist, with a durable local workspace home, an in-progress foreground Wanix runtime/shell lifecycle, and Mac identity plus QR/SAS pairing/revocation wiring. Trusted-peer transport reconnect is now wired but unverified; remote controller command routing and sync remain unwired. Mac Catalyst remains disabled.
+- **macOS:** A native `AirDeskMac` app target and CI lane exist, with a durable local workspace home, an in-progress foreground Wanix runtime/shell lifecycle, and Mac identity plus QR/SAS pairing/revocation wiring. Trusted-peer reconnect and an explicit Mac-side grant for input into the Wanix shell are wired but unverified; workspace-command routing and sync remain unwired. Mac Catalyst remains disabled.
 - **Shared foundation:** Rust `core/`, ADFP fixtures, workspace manifest/host, identity, Iroh channels and persistent-terminal work exist, but platform wiring and live-device evidence are uneven.
 
 ## Product shape
@@ -63,7 +63,7 @@ The first proof journey is: open a workspace on Mac, pair an iOS or Android cont
 
 ### Phase B — Mac host MVP
 
-- Native Mac workspace hosting and the foreground bundled Wanix runtime/shell lifecycle are in progress. Mac identity, QR/SAS pairing and trusted-peer transport reconnect are wired but unverified; remote controller command routing, persistent terminal and scoped capability authorization remain integration work.
+- Native Mac workspace hosting and the foreground bundled Wanix runtime/shell lifecycle are in progress. Mac identity, QR/SAS pairing, trusted-peer reconnect, and explicitly granted controller input into the Wanix shell are wired but unverified; workspace-command routing, persistent terminal and scoped capability authorization remain integration work.
 - Exit when local use survives display-window close and workspace-store recovery, the app truthfully restarts rather than claiming process survival, pairing never grants workspace ownership, and revoked/expired access fails closed.
 
 ### Phase C — iOS-to-Mac vertical slice

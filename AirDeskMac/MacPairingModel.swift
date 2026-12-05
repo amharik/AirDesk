@@ -14,8 +14,11 @@ final class MacPairingModel: ObservableObject {
     @Published private(set) var connectedPeerDeviceIDs: Set<String> = []
     @Published private(set) var reconnectingPeerDeviceIDs: Set<String> = []
     @Published private(set) var reconnectErrorByDeviceID: [String: String] = [:]
+    @Published private(set) var remoteControlDeviceID: String?
 
     private let identityStore: DeviceIdentityStore
+    private weak var runtime: MacWanixRuntime?
+    private var remoteInputController: MacRemoteInputController?
     private let reconnectStore: TrustedPeerReconnectStore
     private(set) var registry: DeviceRegistry?
     private(set) var peer: MacPairingFabricPeer?
@@ -26,7 +29,8 @@ final class MacPairingModel: ObservableObject {
         identityStore: DeviceIdentityStore? = nil,
         registry: DeviceRegistry? = nil,
         peer: MacPairingFabricPeer? = nil,
-        reconnectStore: TrustedPeerReconnectStore? = nil
+        reconnectStore: TrustedPeerReconnectStore? = nil,
+        runtime: MacWanixRuntime? = nil
     ) {
         let identityStore = identityStore ?? DeviceIdentityStore(
             secretStore: KeychainDeviceIdentitySecretStore(
@@ -62,6 +66,14 @@ final class MacPairingModel: ObservableObject {
             self.registry = registry
             self.peer = peer
             self.session = session
+            self.runtime = runtime
+            let remoteInputController = runtime.map { MacRemoteInputController(registry: registry, runtime: $0) }
+            self.remoteInputController = remoteInputController
+            if let remoteInputController {
+                peer.onInputMessage = { [weak remoteInputController] endpointID, message in
+                    remoteInputController?.receive(endpointID: endpointID, message: message)
+                }
+            }
             deviceId = identity.deviceId
             pairedPeers = registry.peers
 
@@ -83,7 +95,15 @@ final class MacPairingModel: ObservableObject {
                 .sink { [weak self] state in self?.transportState = state }
                 .store(in: &cancellables)
             peer.$connectedEndpointIDs
-                .sink { [weak self] _ in self?.refreshConnectedPeers() }
+                .sink { [weak self] endpointIDs in
+                    self?.remoteInputController?.updateConnectedEndpoints(endpointIDs)
+                    self?.refreshConnectedPeers()
+                }
+                .store(in: &cancellables)
+            runtime?.$state
+                .sink { [weak self] state in
+                    if state != .running { self?.reclaimRemoteControl() }
+                }
                 .store(in: &cancellables)
 
             refreshConnectedPeers()
@@ -212,6 +232,8 @@ final class MacPairingModel: ObservableObject {
     }
 
     func disconnect(_ record: PairedPeerRecord) {
+        remoteInputController?.revokeControl(deviceID: record.deviceId)
+        if remoteControlDeviceID == record.deviceId { remoteControlDeviceID = nil }
         if let endpointID = record.endpointId {
             peer?.disconnect(from: endpointID)
         }
@@ -226,6 +248,8 @@ final class MacPairingModel: ObservableObject {
                 reason: "Revoked from the Mac workspace host"
             )
             reconnectStore.remove(deviceId: record.deviceId)
+            remoteInputController?.revokeControl(deviceID: record.deviceId)
+            if remoteControlDeviceID == record.deviceId { remoteControlDeviceID = nil }
             if let endpointID = record.endpointId {
                 peer?.disconnect(from: endpointID)
             }
@@ -240,6 +264,8 @@ final class MacPairingModel: ObservableObject {
         do {
             try registry?.remove(deviceId: record.deviceId)
             reconnectStore.remove(deviceId: record.deviceId)
+            remoteInputController?.revokeControl(deviceID: record.deviceId)
+            if remoteControlDeviceID == record.deviceId { remoteControlDeviceID = nil }
             if let endpointID = record.endpointId {
                 peer?.disconnect(from: endpointID)
             }
@@ -252,6 +278,38 @@ final class MacPairingModel: ObservableObject {
 
     func isConnected(_ record: PairedPeerRecord) -> Bool {
         connectedPeerDeviceIDs.contains(record.deviceId)
+    }
+
+    func canGrantRemoteControl(_ record: PairedPeerRecord) -> Bool {
+        runtime?.state == .running
+            && record.trustState == .trusted
+            && isConnected(record)
+            && (remoteControlDeviceID == nil || remoteControlDeviceID == record.deviceId)
+    }
+
+    func hasRemoteControl(_ record: PairedPeerRecord) -> Bool {
+        remoteControlDeviceID == record.deviceId
+    }
+
+    func grantRemoteControl(_ record: PairedPeerRecord) {
+        guard canGrantRemoteControl(record),
+              registry?.isTrusted(deviceId: record.deviceId) == true,
+              let remoteInputController else {
+            pairingError = "Start the Wanix desktop and connect a trusted device before granting remote control."
+            return
+        }
+        do {
+            try remoteInputController.grantControl(deviceID: record.deviceId)
+            remoteControlDeviceID = record.deviceId
+            pairingError = nil
+        } catch {
+            pairingError = error.localizedDescription
+        }
+    }
+
+    func reclaimRemoteControl() {
+        remoteInputController?.reclaimControl()
+        remoteControlDeviceID = nil
     }
 
     private func reconnectTrustedPeers() async {
@@ -280,11 +338,13 @@ final class MacPairingModel: ObservableObject {
 
     private func refreshConnectedPeers() {
         let connectedEndpointIDs = peer?.connectedEndpointIDs ?? []
+        remoteInputController?.updateConnectedEndpoints(connectedEndpointIDs)
         connectedPeerDeviceIDs = Set((registry?.peers ?? []).compactMap { record in
             guard record.trustState == .trusted,
                   let endpointID = record.endpointId,
                   connectedEndpointIDs.contains(endpointID) else { return nil }
             return record.deviceId
         })
+        remoteControlDeviceID = remoteInputController?.grantedDeviceID
     }
 }

@@ -42,6 +42,7 @@ final class MacPairingFabricPeer: ObservableObject, AdPairLivePeer {
     }
 
     var onPairingMessage: ((Data) -> Void)?
+    var onInputMessage: ((String, IrohFabricMessage) -> Void)?
 
     private let identitySeed: Data?
     private var transport: IrohFabricTransport?
@@ -210,6 +211,10 @@ final class MacPairingFabricPeer: ObservableObject, AdPairLivePeer {
                     self.pairingRemoteID = remoteID
                     self.remoteEndpointID = remoteID
                     self.onPairingMessage?(payload)
+                case .reliable(let channel, let payload) where channel == .inputEdges:
+                    self.onInputMessage?(remoteID, .reliable(channel: channel, payload: payload))
+                case .movement(let payload):
+                    self.onInputMessage?(remoteID, .movement(payload))
                 case .invalid(let reason):
                     self.lastError = reason
                 default:

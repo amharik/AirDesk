@@ -146,6 +146,8 @@ targets:
       - path: AirDesk/Fabric/IrohFabricChannel.swift
       - path: AirDesk/Fabric/IrohFabricConfiguration.swift
       - path: AirDesk/Fabric/IrohFabricTransport.swift
+      - path: AirDesk/Input/InputEvent.swift
+      - path: AirDesk/Protocol/PackedMovementFrame.swift
       - path: AirDesk/Resources/DesktopShell
         type: folder
         buildPhase: resources
@@ -166,6 +168,8 @@ targets:
         product: IrohLib
       - package: OpenSSL
         product: OpenSSL
+      - package: AirDeskCore
+        product: AirDeskCore
   AirDeskMacTests:
     type: bundle.unit-test
     platform: macOS
@@ -173,6 +177,8 @@ targets:
       - path: AirDeskMacTests
     dependencies:
       - target: AirDeskMac
+      - package: AirDeskCore
+        product: AirDeskCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.airdesk.mac.tests

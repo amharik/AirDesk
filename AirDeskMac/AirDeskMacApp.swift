@@ -4,8 +4,14 @@ import SwiftUI
 @main
 struct AirDeskMacApp: App {
     @NSApplicationDelegateAdaptor(AirDeskMacAppDelegate.self) private var appDelegate
-    @StateObject private var workspaceModel = MacWorkspaceModel()
-    @StateObject private var pairingModel = MacPairingModel()
+    @StateObject private var workspaceModel: MacWorkspaceModel
+    @StateObject private var pairingModel: MacPairingModel
+
+    init() {
+        let workspaceModel = MacWorkspaceModel()
+        _workspaceModel = StateObject(wrappedValue: workspaceModel)
+        _pairingModel = StateObject(wrappedValue: MacPairingModel(runtime: workspaceModel.runtime))
+    }
 
     var body: some Scene {
         WindowGroup {

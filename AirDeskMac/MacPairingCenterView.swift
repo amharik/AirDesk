@@ -20,7 +20,7 @@ struct MacPairingCenterView: View {
                     .accessibilityIdentifier("mac-pairing-transport-state")
             }
 
-            Text("Pairing establishes device trust only. This Mac remains the workspace authority; pairing does not grant workspace ownership or remote control.")
+            Text("Pairing establishes device trust only. This Mac remains the workspace authority. Remote control is a separate, temporary grant for one connected device and can be reclaimed here at any time.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -155,6 +155,16 @@ struct MacPairingCenterView: View {
                                             .multilineTextAlignment(.trailing)
                                             .frame(maxWidth: 190, alignment: .trailing)
                                     }
+                                    if pairing.hasRemoteControl(record) {
+                                        Button("Reclaim Local Control") { pairing.reclaimRemoteControl() }
+                                            .buttonStyle(.borderless)
+                                            .accessibilityIdentifier("mac-reclaim-remote-control")
+                                    } else {
+                                        Button("Grant Remote Control") { pairing.grantRemoteControl(record) }
+                                            .buttonStyle(.borderless)
+                                            .disabled(!pairing.canGrantRemoteControl(record))
+                                            .accessibilityIdentifier("mac-grant-remote-control")
+                                    }
                                     Button("Revoke", role: .destructive) { peerToRevoke = record }
                                         .buttonStyle(.borderless)
                                 }
@@ -172,6 +182,10 @@ struct MacPairingCenterView: View {
                         Divider()
                     }
                 }
+                Text("A remote-control grant only injects input into the Wanix desktop shell. It does not grant workspace ownership, macOS system-wide input access, or workspace-command routing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
             .background(.quaternary.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))

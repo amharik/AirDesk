@@ -241,7 +241,7 @@ struct MacWorkspaceHomeView: View {
         VStack(alignment: .leading, spacing: 7) {
             Text("Foreground local host")
                 .font(.subheadline.weight(.semibold))
-            Text("Wanix runs in a Mac-owned WebKit runtime using the bundled desktop shell. Device pairing and trust management are available; remote control and workspace sync remain unwired.")
+            Text("Wanix runs in a Mac-owned WebKit runtime using the bundled desktop shell. Pairing establishes device trust; remote input requires a separate temporary grant on this Mac. Workspace-command routing and sync remain unwired.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

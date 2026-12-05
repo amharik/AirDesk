@@ -6,7 +6,8 @@ CORE="$ROOT/core"
 PACKAGE="$CORE/airdesk-ffi/apple"
 ARTIFACTS="$PACKAGE/Artifacts"
 BUILD="$PACKAGE/.build"
-TARGETS="aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios"
+IOS_TARGETS="aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios"
+MACOS_TARGETS="aarch64-apple-darwin x86_64-apple-darwin"
 
 export PATH="${HOME}/.cargo/bin:${PATH}"
 
@@ -15,7 +16,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
     exit 1
 fi
 
-for target in $TARGETS; do
+for target in $IOS_TARGETS $MACOS_TARGETS; do
     if ! rustup target list --installed | grep -qx "$target"; then
         echo "Missing Rust target $target. Run: rustup target add $target" >&2
         exit 1
@@ -41,7 +42,7 @@ fi
 cp "$BUILD/bindgen/airdesk_ffi.swift" "$PACKAGE/Sources/AirDeskCore/AirDeskCore.swift"
 cp "$BUILD/bindgen/airdesk_ffiFFI.h" "$BUILD/headers/airdesk_ffiFFI.h"
 
-for target in $TARGETS; do
+for target in $IOS_TARGETS $MACOS_TARGETS; do
     cargo build --manifest-path "$CORE/Cargo.toml" -p airdesk-ffi --lib --release --target "$target"
 done
 
@@ -50,10 +51,17 @@ lipo -create \
     "$CORE/target/x86_64-apple-ios/release/libairdesk_ffi.a" \
     -output "$BUILD/libairdesk_ffi-sim.a"
 
+lipo -create \
+    "$CORE/target/aarch64-apple-darwin/release/libairdesk_ffi.a" \
+    "$CORE/target/x86_64-apple-darwin/release/libairdesk_ffi.a" \
+    -output "$BUILD/libairdesk_ffi-macos.a"
+
 make_framework() {
     local library="$1"
     local platform="$2"
     local output="$3"
+    local minimum_version_key="$4"
+    local minimum_version="$5"
 
     mkdir -p "$output/Headers" "$output/Modules"
     cp "$library" "$output/airdesk_ffiFFI"
@@ -83,19 +91,21 @@ MODULEMAP
     <string>1</string>
     <key>CFBundleShortVersionString</key>
     <string>1.0</string>
-    <key>MinimumOSVersion</key>
-    <string>17.0</string>
+    <key>${minimum_version_key}</key>
+    <string>${minimum_version}</string>
 </dict>
 </plist>
 PLIST
 }
 
-make_framework "$CORE/target/aarch64-apple-ios/release/libairdesk_ffi.a" "iPhoneOS" "$BUILD/ios/airdesk_ffiFFI.framework"
-make_framework "$BUILD/libairdesk_ffi-sim.a" "iPhoneSimulator" "$BUILD/iossim/airdesk_ffiFFI.framework"
+make_framework "$CORE/target/aarch64-apple-ios/release/libairdesk_ffi.a" "iPhoneOS" "$BUILD/ios/airdesk_ffiFFI.framework" "MinimumOSVersion" "17.0"
+make_framework "$BUILD/libairdesk_ffi-sim.a" "iPhoneSimulator" "$BUILD/iossim/airdesk_ffiFFI.framework" "MinimumOSVersion" "17.0"
+make_framework "$BUILD/libairdesk_ffi-macos.a" "MacOSX" "$BUILD/macos/airdesk_ffiFFI.framework" "LSMinimumSystemVersion" "14.0"
 
 xcodebuild -create-xcframework \
     -framework "$BUILD/ios/airdesk_ffiFFI.framework" \
     -framework "$BUILD/iossim/airdesk_ffiFFI.framework" \
+    -framework "$BUILD/macos/airdesk_ffiFFI.framework" \
     -output "$ARTIFACTS/airdesk_ffiFFI.xcframework" >/dev/null
 
 echo "Built $ARTIFACTS/airdesk_ffiFFI.xcframework"

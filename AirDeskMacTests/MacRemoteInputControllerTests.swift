@@ -1,0 +1,267 @@
+import AirDeskCore
+import XCTest
+@testable import AirDeskMac
+
+@MainActor
+final class MacRemoteInputControllerTests: XCTestCase {
+    func testInputRequiresTrustedConnectionAndExplicitGrantThenReleasesOnDisconnect() throws {
+        let identity = try DeviceIdentity()
+        let endpointID = "controller-endpoint"
+        let registry = try makeRegistry([
+            PairedPeerRecord(
+                deviceId: identity.deviceId,
+                displayLabel: "Controller",
+                publicKeySPKI: identity.spki,
+                endpointId: endpointID,
+                trustState: .trusted,
+                pairedAt: Date()
+            )
+        ])
+        var delivered: [InputEvent] = []
+        var released: [InputEvent] = []
+        let router = MacRemoteInputController(
+            registry: registry,
+            deliver: { delivered.append($0); return true },
+            release: { released.append(contentsOf: $0) }
+        )
+        router.updateConnectedEndpoints([endpointID])
+
+        let keyDown = InputEvent.make(
+            .keyDown,
+            sessionId: "controller-session",
+            generation: 2,
+            seq: 7,
+            key: "a",
+            code: "KeyA"
+        )
+        let payload = try encodedInput(keyDown, endpointID: endpointID)
+        router.receive(endpointID: endpointID, message: .reliable(channel: .inputEdges, payload: payload))
+        XCTAssertTrue(delivered.isEmpty, "Trust and a live connection do not imply control consent.")
+
+        try router.grantControl(deviceID: identity.deviceId)
+        XCTAssertTrue(router.isAuthorized(endpointID: endpointID))
+        router.receive(endpointID: endpointID, message: .reliable(channel: .inputEdges, payload: payload))
+        router.receive(endpointID: endpointID, message: .reliable(channel: .inputEdges, payload: payload))
+        XCTAssertEqual(delivered.map(\.type), [.keyDown], "Duplicate input sequence numbers are rejected.")
+
+        router.updateConnectedEndpoints([])
+        XCTAssertNil(router.grantedDeviceID)
+        XCTAssertFalse(router.isAuthorized(endpointID: endpointID))
+        XCTAssertEqual(released.map(\.type), [.keyUp], "Disconnect releases keys held by the controller.")
+    }
+
+    func testControlGrantRequiresTrustedPeerAndReclaimCancelsHeldPointer() throws {
+        let trustedIdentity = try DeviceIdentity()
+        let pendingIdentity = try DeviceIdentity()
+        let trustedEndpointID = "trusted-endpoint"
+        let pendingEndpointID = "pending-endpoint"
+        let registry = try makeRegistry([
+            PairedPeerRecord(
+                deviceId: trustedIdentity.deviceId,
+                displayLabel: "Trusted Controller",
+                publicKeySPKI: trustedIdentity.spki,
+                endpointId: trustedEndpointID,
+                trustState: .trusted,
+                pairedAt: Date()
+            ),
+            PairedPeerRecord(
+                deviceId: pendingIdentity.deviceId,
+                displayLabel: "Pending Controller",
+                publicKeySPKI: pendingIdentity.spki,
+                endpointId: pendingEndpointID,
+                trustState: .pending,
+                pairedAt: Date()
+            )
+        ])
+        var delivered: [InputEvent] = []
+        var released: [InputEvent] = []
+        let router = MacRemoteInputController(
+            registry: registry,
+            deliver: { delivered.append($0); return true },
+            release: { released.append(contentsOf: $0) }
+        )
+        router.updateConnectedEndpoints([trustedEndpointID, pendingEndpointID])
+        XCTAssertThrowsError(try router.grantControl(deviceID: pendingIdentity.deviceId))
+
+        try router.grantControl(deviceID: trustedIdentity.deviceId)
+        let pointerDown = InputEvent.make(
+            .pointerDown,
+            sessionId: "controller-session",
+            generation: 2,
+            seq: 8,
+            x: 0.25,
+            y: 0.75,
+            button: 0
+        )
+        let payload = try encodedInput(pointerDown, endpointID: trustedEndpointID)
+        router.receive(endpointID: trustedEndpointID, message: .reliable(channel: .inputEdges, payload: payload))
+        XCTAssertEqual(delivered.map(\.type), [.pointerDown])
+
+        router.reclaimControl()
+        XCTAssertNil(router.grantedDeviceID)
+        XCTAssertEqual(released.map(\.type), [.pointerUp, .pointerCancel])
+        XCTAssertEqual(released.first?.x, 0.25)
+        XCTAssertEqual(released.first?.y, 0.75)
+    }
+
+    func testAuthorizedControllerMovementDatagramsReachTheShell() throws {
+        let identity = try DeviceIdentity()
+        let endpointID = "movement-controller"
+        let registry = try makeRegistry([
+            PairedPeerRecord(
+                deviceId: identity.deviceId,
+                displayLabel: "Controller",
+                publicKeySPKI: identity.spki,
+                endpointId: endpointID,
+                trustState: .trusted,
+                pairedAt: Date()
+            )
+        ])
+        var delivered: [InputEvent] = []
+        let router = MacRemoteInputController(
+            registry: registry,
+            deliver: { delivered.append($0); return true },
+            release: { _ in }
+        )
+        router.updateConnectedEndpoints([endpointID])
+        let frame = try PackedMovementFrame(
+            leaseEpochLow: 4,
+            seq: 9,
+            x: 0.4,
+            y: 0.6
+        ).encoded()
+        router.receive(endpointID: endpointID, message: .movement(frame))
+        XCTAssertTrue(delivered.isEmpty)
+
+        try router.grantControl(deviceID: identity.deviceId)
+        router.receive(endpointID: endpointID, message: .movement(frame))
+        router.receive(endpointID: endpointID, message: .movement(frame))
+        XCTAssertEqual(delivered.map(\.type), [.pointerMove])
+        XCTAssertEqual(delivered.first?.x, 0.4)
+        XCTAssertEqual(delivered.first?.y, 0.6)
+    }
+
+    func testMovementSequenceResetsWhenReliableInputStartsANewSession() throws {
+        let identity = try DeviceIdentity()
+        let endpointID = "session-controller"
+        let registry = try makeRegistry([
+            PairedPeerRecord(
+                deviceId: identity.deviceId,
+                displayLabel: "Controller",
+                publicKeySPKI: identity.spki,
+                endpointId: endpointID,
+                trustState: .trusted,
+                pairedAt: Date()
+            )
+        ])
+        var delivered: [InputEvent] = []
+        let router = MacRemoteInputController(
+            registry: registry,
+            deliver: { delivered.append($0); return true },
+            release: { _ in }
+        )
+        router.updateConnectedEndpoints([endpointID])
+        try router.grantControl(deviceID: identity.deviceId)
+
+        let oldFrame = try PackedMovementFrame(
+            leaseEpochLow: 1,
+            seq: 200,
+            x: 0.2,
+            y: 0.2
+        ).encoded()
+        router.receive(endpointID: endpointID, message: .movement(oldFrame))
+
+        let newSessionEvent = InputEvent.make(
+            .keyDown,
+            sessionId: "new-controller-session",
+            generation: 3,
+            seq: 1,
+            key: "a"
+        )
+        let payload = try encodedInput(newSessionEvent, endpointID: endpointID)
+        router.receive(endpointID: endpointID, message: .reliable(channel: .inputEdges, payload: payload))
+
+        let newFrame = try PackedMovementFrame(
+            leaseEpochLow: 3,
+            seq: 1,
+            x: 0.8,
+            y: 0.8
+        ).encoded()
+        router.receive(endpointID: endpointID, message: .movement(newFrame))
+
+        XCTAssertEqual(delivered.map(\.type), [.pointerMove, .keyDown, .pointerMove])
+        XCTAssertEqual(delivered.last?.x, 0.8)
+    }
+
+    private func makeRegistry(_ records: [PairedPeerRecord]) throws -> DeviceRegistry {
+        let registry = try DeviceRegistry(storage: InMemoryRegistryStorage())
+        for record in records { try registry.upsert(record) }
+        return registry
+    }
+
+    private func encodedInput(_ event: InputEvent, endpointID: String) throws -> Data {
+        let nowMillis = UInt64(Date().timeIntervalSince1970 * 1000)
+        var payload: [String: Any] = [
+            "version": event.version,
+            "type": inputTypeCode(event.type),
+            "sessionId": event.sessionId,
+            "generation": event.generation ?? 0,
+            "seq": event.seq,
+            "timestamp": String(UInt64(event.timestamp)),
+            "x": event.x ?? 0,
+            "y": event.y ?? 0,
+            "dx": event.dx ?? 0,
+            "dy": event.dy ?? 0,
+            "button": event.button ?? 0,
+            "clickCount": event.clickCount ?? 0,
+            "modifiers": event.modifiers ?? [],
+            "width": event.width ?? 0,
+            "height": event.height ?? 0
+        ]
+        if let key = event.key { payload["key"] = key }
+        if let code = event.code { payload["code"] = code }
+        if let text = event.text { payload["text"] = text }
+        if let target = event.target { payload["target"] = target }
+        let envelope: [String: Any] = [
+            "header": [
+                "messageId": UUID().uuidString.lowercased(),
+                "senderDeviceId": endpointID,
+                "senderRole": 1,
+                "correlationId": event.sessionId,
+                "idempotencyKey": "\(event.sessionId):\(event.generation ?? 0):\(event.seq)",
+                "expiresAt": String(nowMillis + 30_000)
+            ],
+            "payloadType": "InputEvent",
+            "payload": payload
+        ]
+        let json = try JSONSerialization.data(withJSONObject: envelope, options: [.sortedKeys])
+        return try coreAdfpEncode(
+            envelopeJson: String(decoding: json, as: UTF8.self),
+            nowEpochMillis: nowMillis
+        )
+    }
+
+    private func inputTypeCode(_ type: InputEvent.Kind) -> Int {
+        switch type {
+        case .pointerMove: return 0
+        case .pointerDown: return 1
+        case .pointerUp: return 2
+        case .pointerClick: return 3
+        case .pointerCancel: return 4
+        case .scroll: return 5
+        case .keyDown: return 6
+        case .keyUp: return 7
+        case .textInput: return 8
+        case .focusChanged: return 9
+        case .viewportChanged: return 10
+        case .sessionStart, .sessionEnd: return -1
+        }
+    }
+}
+
+private final class InMemoryRegistryStorage: DeviceRegistryStorage {
+    private var value: Data?
+
+    func load() throws -> Data? { value }
+    func save(_ data: Data) throws { value = data }
+}
