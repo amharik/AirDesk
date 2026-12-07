@@ -61,6 +61,28 @@ final class SessionCoordinatorLeaseTests: XCTestCase {
         XCTAssertNil(coordinator.activeInputControllerId)
     }
 
+    func testPairedHostTerminalFailsClosedWithoutProviderGrantExchange() async throws {
+        let settings = AppSettings()
+        settings.runtimeChoice = .wanixDesktop
+        settings.remoteTerminalEnabled = true
+        settings.remoteTerminalTransport = .airdeskd
+        let coordinator = SessionCoordinator(
+            settings: settings,
+            diagnostics: PerformanceMetrics(),
+            display: DisplayCoordinator(),
+            cast: CastSessionCoordinator(adapter: StubLeaseCastAdapter()),
+            entitlements: EntitlementManager(),
+            terminalLeases: CapabilityLeaseRegistry(),
+            endpointFactory: { _ in StubLeaseEndpoint() }
+        )
+        coordinator.beginConnection(to: .previewDevice)
+        try await waitUntilReady(coordinator)
+
+        XCTAssertThrowsError(try coordinator.authorizeRemoteTerminal()) { error in
+            XCTAssertEqual(error as? CapabilityTerminalError, .providerGrantUnavailable)
+        }
+    }
+
     func testFabricPeerRequiresLeaseAndForwardsValidatedInput() async throws {
         let endpoint = StubLeaseEndpoint()
         let fabric = StubLeaseFabric(isConnected: true)

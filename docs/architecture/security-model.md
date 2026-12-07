@@ -10,7 +10,9 @@ AirDesk coordinates devices with different operating systems, permissions and tr
 - **Session identity:** credentials for one display or controller session.
 - **Runtime identity:** provider instance identity; not a workspace identity.
 
-Device keys use Ed25519 by default. WebCrypto/platform P-256 is a documented fallback. Private keys remain in platform secure storage where available.
+Device keys use Ed25519 by default. WebCrypto/platform P-256 is a documented fallback. Private keys remain in platform secure storage where available. Current identity signatures and SPAKE2+-P-256 pairing are not post-quantum resistant.
+
+Post-quantum key establishment and post-quantum authentication are separate migration tracks. The selected target for new key establishment is hybrid X25519 + ML-KEM-768 (the standardized X25519MLKEM768 group), while keeping AES-256-GCM for payload protection. A PQ KEM protects captured ciphertext against a future passive quantum attacker only when both endpoints negotiate it; it does not prevent active impersonation while device authentication remains Ed25519/P-256. Do not label a session post-quantum unless its negotiated group is observable and the application can enforce the required policy. Cross-platform support and current gaps are recorded in [post-quantum device transport research](../research/post-quantum-device-transport-and-grants.md).
 
 User identity and device identity remain separate. A passkey or platform authenticator proves user presence/verification to a relying party; it does not establish device trust. A paired device does not prove a user's identity. User verification must be requested explicitly, and synced versus device-bound credentials are a policy input.
 

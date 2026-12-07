@@ -17,6 +17,7 @@ final class MacPairingModel: ObservableObject {
     @Published private(set) var remoteControlDeviceID: String?
 
     private let identityStore: DeviceIdentityStore
+    private var terminalGrantIssuer: MacTerminalGrantIssuer?
     private weak var runtime: MacWanixRuntime?
     private var remoteInputController: MacRemoteInputController?
     private let reconnectStore: TrustedPeerReconnectStore
@@ -47,6 +48,7 @@ final class MacPairingModel: ObservableObject {
 
         do {
             let identity = try identityStore.loadOrCreate()
+            terminalGrantIssuer = MacTerminalGrantIssuer(identity: identity)
             let registry: DeviceRegistry
             if let suppliedRegistry = registry {
                 registry = suppliedRegistry
@@ -278,6 +280,37 @@ final class MacPairingModel: ObservableObject {
 
     func isConnected(_ record: PairedPeerRecord) -> Bool {
         connectedPeerDeviceIDs.contains(record.deviceId)
+    }
+
+    func issueTerminalGrant(
+        requesterEndpointID: String,
+        workspaceId: String,
+        applicationId: String,
+        sessionId: String,
+        epochId: UInt64,
+        operations: Set<String>,
+        validFor: TimeInterval = 60
+    ) throws -> String {
+        guard let record = registry?.peers.first(where: {
+            $0.endpointId == requesterEndpointID && $0.trustState == .trusted
+        }) else {
+            throw MacTerminalGrantIssuerError.peerNotTrusted
+        }
+        guard peer?.isConnected(to: requesterEndpointID) == true else {
+            throw MacTerminalGrantIssuerError.peerDisconnected
+        }
+        guard let terminalGrantIssuer else {
+            throw MacTerminalGrantIssuerError.signerUnavailable
+        }
+        return try terminalGrantIssuer.issue(
+            requesterDeviceId: record.deviceId,
+            workspaceId: workspaceId,
+            applicationId: applicationId,
+            sessionId: sessionId,
+            epochId: epochId,
+            operations: operations,
+            validFor: validFor
+        )
     }
 
     func canGrantRemoteControl(_ record: PairedPeerRecord) -> Bool {

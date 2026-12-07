@@ -945,6 +945,9 @@ final class SessionCoordinator: ObservableObject {
         guard profile.enabled else {
             throw RemoteTerminalProfileError.disabled
         }
+        guard profile.transport == .ssh else {
+            throw CapabilityTerminalError.providerGrantUnavailable
+        }
         _ = try profile.makeConfiguration()
 
         if let remoteTerminalLeaseId {
@@ -1416,6 +1419,10 @@ final class SessionCoordinator: ObservableObject {
         let profile = settings.remoteTerminalProfile
         guard profile.enabled else {
             sendRemoteTerminalExit("Remote terminal is disabled in Settings.")
+            return
+        }
+        guard profile.transport == .ssh else {
+            sendRemoteTerminalExit(CapabilityTerminalError.providerGrantUnavailable.localizedDescription)
             return
         }
 

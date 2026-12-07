@@ -60,7 +60,9 @@ fn main() {
     let now: Clock = Arc::new(epoch_millis);
     let daemon = Daemon::new(config, Arc::new(UnixPtySpawner), leases, now);
     let daemon = match options.grant_issuer {
-        Some((issuer, public_key)) => daemon.with_terminal_grants(TerminalGrantVerifier::new(issuer, public_key)),
+        Some((issuer, public_key)) => {
+            daemon.with_terminal_grants(TerminalGrantVerifier::new(issuer, public_key))
+        }
         None => daemon,
     };
     let daemon = Arc::new(daemon);
@@ -115,7 +117,7 @@ fn parse_args() -> Result<Options, String> {
             "--help" | "-h" => {
                 println!(
                     "airdeskd (--socket PATH | --stdio) [--shell PATH] [--cols N] [--rows N]\n\
-                     \x20        [--lease-file PATH (lease-v2)] [--grant-issuer DEVICE_ID=ED25519_PUBLIC_KEY_HEX]\n\
+                     \x20        [--lease-file PATH (legacy lease-v2)] [--grant-issuer DEVICE_ID=ED25519_PUBLIC_KEY_HEX (required)]\n\
                      \x20        [--max-replay-bytes N] [--max-clients N] [-- ARGS...]"
                 );
                 process::exit(0);
@@ -131,6 +133,12 @@ fn parse_args() -> Result<Options, String> {
     }
     if shell.is_empty() {
         return Err("invalid shell path".to_string());
+    }
+    if grant_issuer.is_none() {
+        return Err(
+            "--grant-issuer is required; the production daemon does not accept legacy lease-only authorization"
+                .to_string(),
+        );
     }
     Ok(Options {
         socket,

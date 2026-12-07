@@ -313,6 +313,44 @@ fn socket_connection_without_authenticated_peer_is_denied() {
 }
 
 #[test]
+fn configured_signed_grants_deny_invalid_or_unauthenticated_requests_before_pty_access() {
+    use airdeskd::TerminalGrantVerifier;
+
+    let fake = FakeSpawner::default();
+    let daemon = Arc::new(
+        Daemon::new(
+            DaemonConfig::new(PtyConfig::shell("/bin/sh", Vec::new(), 80, 24)),
+            Arc::new(fake.clone()),
+            LeaseRegistry::new(),
+            Arc::new(|| 1_000),
+        )
+        .with_terminal_grants(TerminalGrantVerifier::new("host", [7; 32])),
+    );
+
+    let mut attach = TerminalFrame::attach("s1", "client", "cose1.AA", 0);
+    let mut write = TerminalFrame::request(TerminalFrameType::Data, "s1", "client", "cose1.AA");
+    write.data = b"must-not-reach-pty".to_vec();
+    let resize = TerminalFrame::request(TerminalFrameType::Resize, "s1", "client", "cose1.AA");
+
+    for frame in [attach.clone(), write.clone(), resize.clone()] {
+        let error = daemon
+            .handle(frame, None, sync_channel(8).0)
+            .unwrap_err();
+        assert!(error.to_string().contains("TerminalGrantDenied"));
+    }
+    for frame in [attach, write, resize] {
+        let error = daemon
+            .handle(frame, Some("requester"), sync_channel(8).0)
+            .unwrap_err();
+        assert!(error.to_string().contains("TerminalGrantDenied"));
+    }
+
+    assert_eq!(fake.0.spawns.load(Ordering::SeqCst), 0);
+    assert!(fake.0.written.lock().unwrap().is_empty());
+    assert!(fake.0.resized.lock().unwrap().is_empty());
+}
+
+#[test]
 fn lease_constructor_and_authorization_fail_closed() {
     assert!(matches!(
         TerminalLease::new("l", "w", "a", "requester", "s", 0, ["attach"]),

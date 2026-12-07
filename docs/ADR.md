@@ -5854,7 +5854,8 @@ The terminal fabric currently has strict local lease validation but no productio
 4. Existing security invariants remain: transport identity is authenticated out of band; frame `client_id` is never caller identity; unauthenticated peers fail closed; grant scope cannot be widened.
 5. SEC-04's bridge maps each allowlisted Iroh endpoint id to its paired device id before the daemon authorizes a lease or grant. The endpoint id is not treated as a device id; the daemon compares the mapped device principal with the requester's identity.
 6. The host daemon and fabric bridge are installed and managed as separate per-user macOS services. Trusted endpoint-to-device mappings are loaded dynamically from the Mac pairing registry.
-7. The Mac device identity private key remains in Keychain and signs through a Keychain-backed interface; raw private-key material is not exported to the daemon. Same-UID processes are trusted at the local daemon IPC boundary.
+7. The Mac app signs Ed25519 grants through a Keychain-backed in-process signer; private-key bytes are not sent over daemon IPC. This is not a hardware non-exportable signing key: the existing CryptoKit identity key must be loaded by its signer process. Same-UID processes are trusted at the local daemon IPC boundary.
+8. Post-quantum key establishment is a separate transport concern, not a reason to change grant-signature semantics. Use hybrid X25519 + ML-KEM-768 when every AirDesk-owned transport implementation has a compatible, observable implementation; retain the existing AES-256-GCM payload cipher. This ADR does not claim PQ authentication or universal PQ transport coverage.
 
 ## Additional approved remediation rulings
 
@@ -5866,7 +5867,7 @@ These choices are accepted alongside D1; their implementation remains tracked as
 
 ## Consequences and open gates
 
-- `SEC-03` adds the issuer/verification flow and replaces coordinator-local remote-provider minting; implementation has not yet landed.
+- `SEC-03` is partially implemented locally: Rust verifies signed grants, the Mac app can sign v1 Ed25519 grants, daemon tests cover denial before PTY access, and the coordinator fails closed for the paired-host transport rather than minting a local lease. The authenticated grant exchange, dynamic peer registry/revocation feed, daemon issuer provisioning and helper-service lifecycle are not integrated.
 - `SEC-04` provides an authenticated endpoint-to-device-id mapping for `SEC-03` to consume. The Unix socket additionally checks peer credentials and restrictive permissions.
-- Rust and Swift tests must prove valid issuance, invalid signatures, expiry, replay, scope widening, unknown issuers, unauthenticated attach denial and the absence of PTY bytes on denial.
-- The decision does not claim a production terminal deployment; Mac daemon/bridge wiring and physical-device qualification remain open.
+- Rust and Swift tests cover parts of issuance and rejection, but the current local changes have not been built or tested. Full tests must prove valid end-to-end issuance, invalid signatures, expiry, replay, scope widening, unknown issuers, unauthenticated attach denial and the absence of PTY bytes on denial.
+- The decision does not claim a production terminal deployment or post-quantum transport; Mac daemon/bridge wiring and physical-device qualification remain open.

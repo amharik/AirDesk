@@ -113,7 +113,9 @@ struct RemoteTerminalSettingsView: View {
                 }
                 .foregroundStyle(ADTheme.accent)
 
-                Text("A scoped capability lease is required before the terminal can connect. Authorization is limited to this device, workspace, runtime and session, and expires after eight hours.")
+                Text(settings.remoteTerminalTransport == .airdeskd
+                     ? "The paired host must issue a signed grant. Until the authenticated grant exchange is available, this transport fails closed and cannot use a local lease."
+                     : "A scoped capability lease is required before the terminal can connect. Authorization is limited to this device, workspace, runtime and session, and expires after eight hours.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(ADTheme.textTertiary)
                     .lineSpacing(1.5)

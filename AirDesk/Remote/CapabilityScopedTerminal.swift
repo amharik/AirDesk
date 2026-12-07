@@ -61,6 +61,7 @@ enum CapabilityTerminalError: Error, Equatable, LocalizedError {
     case leaseBusy(String)
     case notRunning
     case sessionRequired
+    case providerGrantUnavailable
 
     var errorDescription: String? {
         switch self {
@@ -78,6 +79,8 @@ enum CapabilityTerminalError: Error, Equatable, LocalizedError {
             return "TerminalNotRunning: the capability-scoped terminal is not running."
         case .sessionRequired:
             return "SessionRequired: connect to a desktop session before authorizing the remote terminal."
+        case .providerGrantUnavailable:
+            return "ProviderGrantUnavailable: the paired host must issue a signed terminal grant; local authorization cannot authorize a remote provider."
         }
     }
 }

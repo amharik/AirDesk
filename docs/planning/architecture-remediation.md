@@ -111,31 +111,23 @@ Owner-approved 2026-12-07. Implementation and verification remain tracked separa
 | Depends | SEC-02, SEC-04 (peer identity available) |
 | Deps on it | — |
 
-**Context.** The Mac host does not run `airdeskd` today (`AirDeskMac` has no daemon or bridge wiring), and nothing writes the `--lease-file`. The fabric terminal path therefore has no production issuer. This item builds the issuer rather than patching a live path. Do not present the path as working until it lands.
+**Context.** The Mac host does not yet run `airdeskd` (`AirDeskMac` has no daemon or bridge wiring), and nothing provisions a production grant issuer to the daemon. The fabric terminal path is therefore not production-ready. Do not present it as working until the end-to-end gates pass.
 
-**Current gate.** SEC-02/SEC-04 acceptance checks have not yet passed. The owner resolved the integration choices: install/manage `airdeskd` and `airdeskd-fabric` as separate per-user macOS services; load trusted endpoint-to-device mappings dynamically from the Mac pairing registry; keep the Mac device identity private key in Keychain behind a signing interface; trust same-UID processes for local daemon IPC. Implementation remains: service install/lifecycle, registry-to-service updates (including revocation), Keychain signing interface, and production lease-file provisioning.
+**Current gate.** SEC-02/SEC-04 are owner-approved under an assumed-green-CI instruction; no CI checks were reported for the latest pushed commit. The owner selected separate embedded `airdeskd` and `airdeskd-fabric` helpers, per-user `SMAppService` LaunchAgents, dynamic Mac pairing-registry mappings/revocations, an app-process Ed25519 signer, and same-UID trust at local daemon IPC. Local progress includes a Rust COSE verifier, Mac grant creation, and denial-before-PTY tests. The current binary requires a static `--grant-issuer` key, which is not yet production provisioning.
 
 **Change**
-- **ADR-031**: "Terminal grant issuance and verification on the provider." Records that the provider (host daemon) issues root grants, the requester only requests them, and the effective scope is `(workspace, session, requester, operations, expiry)`.
-- `core/airdeskd`: add `grant.rs`:
-  - `GrantClaims` (COSE_Sign1, Ed25519): `iss` (host device id), `sub` (requester device id), `aud` (host device id), `cap_uri = airdesk://pty/spawn`, `session`, `op[]`, `nbf`, `exp`, `jti`.
-  - Verification mirrors `AirDesk/Capabilities/CapabilityAuthorizer.swift`: signature, issuer chain (root only, depth 0 for v1), attenuation, `nbf`/`exp`, and `jti` replay guard.
-- `core/airdeskd/src/session.rs`: add an `IssueLease` frame type. The daemon issues a grant only after it authenticates the peer and the request carries a valid session and requested operations.
-- `core/airdeskd/src/fabric.rs`: route the grant channel. The grant exchange happens before any `Attach`/`Write` frame is forwarded.
-- Install/manage `airdeskd` and `airdeskd-fabric` as separate per-user macOS services, with explicit lifecycle, restart and socket-path configuration.
-- Feed trusted endpoint-to-device mappings dynamically from the Mac pairing registry to the bridge and make revocation/removal take effect without restarting it.
-- Keep the Mac device identity private key in Keychain; expose signing operations through a Keychain-backed signer interface to the daemon, never export raw private-key bytes. Same-UID processes are trusted for the local daemon IPC boundary.
-- `AirDesk/Identity/DeviceRegistry` and the Mac peer registry: publish trusted peer Ed25519 public keys to the daemon (the daemon needs the requester's key set to bind `sub`).
-- `AirDesk/Session/SessionCoordinator.swift:941-973`: replace local minting with a request and await. The local `CapabilityLease` stays only for the phone-as-provider SSH path, renamed to make that explicit (`LocalSSHSessionGrant`).
-- `AirDesk/Remote/FabricTerminalDriver.swift`: carry the issued grant, not a bare `leaseId`.
+- **ADR-031** records provider-issued Ed25519 COSE grants, scope `(workspace, session, requester, operations, expiry)`, the app-process signer boundary, and the separate PQ key-establishment decision.
+- `core/airdeskd/src/grant.rs` verifies bounded COSE_Sign1 v1 grants, issuer, requester, audience, capability, session, operations, validity, and grant-id collisions. `core/airdeskd/src/session.rs` requires a valid grant before terminal operations whenever the verifier is configured. The executable requires `--grant-issuer`; legacy lease mode remains only in the library/tests.
+- `AirDeskMac/MacTerminalGrantIssuer.swift` signs v1 Ed25519 grants using the Mac device identity; private-key bytes are not sent to the daemon. This key is loaded into the signer process and is not a Secure Enclave non-exportable key.
+- Still required: dedicated authenticated grant request/response exchange, binding requests to the authenticated paired device, replacing static issuer/peer configuration with registry-fed updates and immediate revocation, Mac helper packaging/lifecycle and `SMAppService` registration, and production signer/issuer provisioning.
+- `AirDesk/Session/SessionCoordinator.swift` now fails closed for `.airdeskd` authorization and terminal start until a signed host grant exchange exists; it does not mint or pass a local lease to a remote provider. Implement the asynchronous authenticated host-grant request and preserve local leases only for the SSH path.
+- Carry and refresh the issued signed grant through `FabricTerminalDriver`, with its lifetime coordinated with reconnects and writes.
 
 **Tests**
-- Rust: grant verification accepts a valid grant; rejects a wrong signature, an expired grant, a replayed `jti`, a widening scope, and an unknown issuer.
-- Rust: `IssueLease` before authentication is refused; after authentication it issues exactly the requested attenuated scope.
-- Swift: `SessionCoordinator` fails closed with a typed error when the host refuses a grant; no local fallback is minted.
-- Swift: `FabricTerminalHost` rejects a terminal frame whose grant does not match the connecting peer.
+- Present locally: Rust grant-verifier tests, Mac grant-issuer signature/claim tests, and daemon tests that reject malformed or unauthenticated Attach/Write/Resize before PTY access.
+- Still required: full Rust/Swift/macOS test runs; authenticated request/response and registry-revocation tests; SessionCoordinator refusal/no-fallback tests; deployed helper lifecycle and Mac host integration tests.
 
-**Acceptance:** no code path in the app mints a lease for a remote provider; a daemon test proves an unauthenticated `Attach` is refused with zero PTY bytes read.
+**Acceptance:** no code path mints a lease for a remote provider; authenticated host grants are issued and verified end to end; the daemon refuses unauthenticated or invalid-grant `Attach` before PTY spawn. SEC-03 remains in progress until the integration and qualification gates pass.
 
 ### SEC-04: Bind the fabric bridge to the authenticated peer
 
