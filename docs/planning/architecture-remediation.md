@@ -1,6 +1,6 @@
 # Architecture remediation plan
 
-Status: in progress — SEC-01 and HYG-03 implemented; SEC-02 has strict lease validation and caller checks, while production transport identity remains denied pending SEC-04.
+Status: in progress — SEC-01 and HYG-03 implemented; SEC-02 strict lease checks are in place, and SEC-04 transport binding is being implemented. D1–D4 were approved by the owner on 2026-12-07.
 Source review: `/scratchpad/airdesk-architecture-review.md` (snapshot read on this branch)
 Tracker: this plan adds the `M-R` section to `milestones.md`. Decisions go to `docs/ADR.md`.
 
@@ -8,14 +8,20 @@ This plan turns the review findings into ordered, testable work. It follows the 
 
 Scope note: the review covered the iOS app, `core/airdeskd` and the CI workflows. The web shell, Android, Cast, the display pipeline, the pairing state machines and the browser endpoint host were not reviewed. Their remediation is out of scope here.
 
-## Decisions needed before starting
+## Security recommendation authorization
 
-| # | Decision | Recommendation | Blocks |
+The owner has approved SEC-01 through SEC-04 for implementation and directs work to proceed. This approves the recommendations and implementation direction, not completion: M-R status remains acceptance-driven. SEC-02 and SEC-04 are in progress pending verification; SEC-03 remains blocked on those gates and the host integration choices listed below.
+
+## Approved decisions
+
+Owner-approved 2026-12-07. Implementation and verification remain tracked separately below.
+
+| # | Decision | Approved choice | Follow-up |
 | --- | --- | --- | --- |
-| D1 | Who issues the terminal capability lease when the provider is a host daemon? | The host daemon is the issuer. It serves a signed `COSE_Sign1` grant over a dedicated fabric channel, verified with the existing `CapabilityAuthorizer` rules. `SessionCoordinator` requests instead of minting. | SEC-03 |
-| D2 | Replace the hand-rolled journal with an embedded store (SQLite WAL)? | Not now. Fix the commit point and add compaction (DUR-01, DUR-02). Revisit if DUR-02 cannot hold commit cost flat. A new dependency needs explicit approval under ADR-003. | DUR-01 |
-| D3 | Keep or remove the native codec fallback for the ADFP envelope? | Keep it during rollout, but report it as a typed event with a counter instead of silently. Remove it once the shared core is proven on all call sites (ADR-024 gate). | STR-05 |
-| D4 | Rename input "leases" to "control tokens"? | Yes. Reserve grant/lease vocabulary for authorization. Rename `InputLeaseManager` to `InputControlArbiter`, and `leaseEpoch` to `controlEpoch` in the next major protocol bump so wire names stay stable until then. | STR-04 |
+| D1 | Who issues the terminal capability lease when the provider is a host daemon? | The host daemon issues signed `COSE_Sign1` grants over a dedicated fabric channel, verified with the existing `CapabilityAuthorizer` rules. `SessionCoordinator` requests grants instead of minting them. | SEC-03 |
+| D2 | Replace the hand-rolled journal with an embedded store (SQLite WAL)? | No. Keep the journal; fix its commit point and add compaction (DUR-01, DUR-02). Revisit SQLite only if DUR-02 cannot keep commit cost flat; a new dependency still requires ADR-003 approval. | DUR-01, DUR-02 |
+| D3 | Keep or remove the native codec fallback for the ADFP envelope? | Keep it during rollout, but report fallback through a typed event and counter. Remove it only after the shared core is proven on all call sites (ADR-024 gate). | STR-05 |
+| D4 | Rename input "leases" to "control tokens"? | Yes. Reserve grant/lease vocabulary for authorization. Rename `InputLeaseManager` to `InputControlArbiter`; keep `leaseEpoch` wire fields until the next major protocol version, then rename to `controlEpoch`. | STR-04 |
 
 ## Phase 0 — Quick wins (small, low risk, unblocks the rest)
 
@@ -55,7 +61,7 @@ Scope note: the review covered the iOS app, `core/airdeskd` and the CI workflows
 - `authorize` rejects `expires_at_ms == 0` with `LeaseError::Invalid("expiry")`. There is no "never expires" sentinel.
 - `session_id` must be non-empty. If wildcard scope is ever needed, add an explicit `SessionScope::Any` field instead of accepting an empty string.
 - `authorize` takes the caller identity and compares it with `requester_device_id`, plus the existing session scope check. Missing/empty identity is denied.
-- `LeaseRegistry::from_records` rejects `expires_at=0` and a missing `expires_at`; require a `lease-v2` header, document it in `main.rs`, and keep a protocol fixture.
+- `LeaseRegistry::from_records` rejects `expires_at=0` and a missing `expires_at`; require a `lease-v2` header, reject duplicate/unknown fields, malformed revoke flags and duplicate lease ids, document it in `main.rs`, and keep a protocol fixture.
 - `LeaseRegistry::revoke` validates the reason length before mutating `revoked`.
 - `Daemon::handle` requires caller identity; until SEC-04 supplies the authenticated transport peer, Unix/stdio handling passes no identity and denies every operation (no use of the frame's untrusted `client_id`).
 
@@ -97,15 +103,17 @@ Scope note: the review covered the iOS app, `core/airdeskd` and the CI workflows
 
 ## Phase 1 — Security boundary for the terminal fabric
 
-### SEC-03: Host-issued terminal grants (blocked on D1)
+### SEC-03: Host-issued terminal grants (D1 approved; implementation pending)
 
 | Field | Value |
 | --- | --- |
 | Size | L (4-6 days) |
-| Depends | D1, SEC-02, SEC-04 (peer identity available) |
+| Depends | SEC-02, SEC-04 (peer identity available) |
 | Deps on it | — |
 
 **Context.** The Mac host does not run `airdeskd` today (`AirDeskMac` has no daemon or bridge wiring), and nothing writes the `--lease-file`. The fabric terminal path therefore has no production issuer. This item builds the issuer rather than patching a live path. Do not present the path as working until it lands.
+
+**Current blockers.** SEC-02/SEC-04 acceptance checks have not yet passed. Beyond those dependencies, production integration needs a decision on how the Mac host runs the daemon/bridge and provisions trusted endpoint-to-device mappings and issuer keys from its pairing registry; the current repeated CLI mappings are static configuration only. No production lease-file provisioning path exists.
 
 **Change**
 - **ADR-031**: "Terminal grant issuance and verification on the provider." Records that the provider (host daemon) issues root grants, the requester only requests them, and the effective scope is `(workspace, session, requester, operations, expiry)`.
@@ -135,10 +143,10 @@ Scope note: the review covered the iOS app, `core/airdeskd` and the CI workflows
 | Deps on it | SEC-03 |
 
 **Change**
-- `core/airdeskd/src/fabric.rs`: read `connection.remote_id()` in `FabricBridge::accept` and pass it through to the daemon (a small `PeerIdentity` attached to `TerminalFrame` handling, not to the wire format).
-- Add a trusted-peer set to `airdeskd-fabric` (`--trusted-peer <endpoint-id>` repeated, or a registry file with a typed format). An unknown peer is closed before any frame reaches the daemon.
-- `core/airdeskd/src/server.rs`: for the Unix-socket path, check the connecting process credentials (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS) and refuse connections from unexpected UIDs. Document the socket-permission requirement.
-- On the iOS side, `AirDesk/Fabric/IrohFabricPeer.swift:369-372` currently completes incoming connections before any trust check. Move the trusted-endpoint check into `startAcceptLoop` so an untrusted peer is closed at the transport, not merely ignored later. The current check in `AppEnvironment.isTrustedFabricEndpoint` stays as a second gate.
+- `core/airdeskd/src/fabric.rs`: read the authenticated `connection.remote_id()` in `FabricBridge::accept`, require membership in the explicit trusted-peer allowlist, resolve it to the paired device id, and hand both identities to the daemon using a private Unix-socket preamble (not a wire-format field). The device-id binding is required so SEC-02 compares the lease requester with the actual paired device principal, not an unrelated Iroh endpoint id.
+- Add repeated `--trusted-peer <endpoint-id>` and `--peer-device <endpoint-id>=<device-id>` arguments to `airdeskd-fabric`; every trusted endpoint must have exactly one device mapping. An unknown or unmapped peer is closed before the daemon socket is opened.
+- `core/airdeskd/src/server.rs`: authenticate Unix-socket peer credentials (`SO_PEERCRED` on Linux, `getpeereid` on macOS), require the daemon's effective UID, and create the socket with mode 0600. Decode the endpoint/device identity preamble only after checking socket credentials; requests without it remain identity-less and fail closed. Refuse to unlink an existing non-socket path.
+- On iOS, reject untrusted incoming peers in `IrohFabricPeer.startAcceptLoop` before adoption. Allow only one pairing-only connection during a time-limited invitation, on both incoming and explicitly initiated outgoing pairing paths; restrict it to pairing-channel traffic and close it at expiry, cancellation, failure or any non-pairing message. Do not notify the app that a peer is connected until registry trust is recorded, then emit the normal connected callback.
 
 **Tests**
 - `core/airdeskd/tests/fabric_bridge.rs`: an untrusted endpoint is refused and the daemon sees zero frames.
@@ -307,7 +315,7 @@ Each item here is a refactor with no behaviour change. Land it behind the existi
 | Field | Value |
 | --- | --- |
 | Size | M (3 days, includes D4 rename) |
-| Depends | D4, SEC-03 |
+| Depends | SEC-03 |
 | Deps on it | — |
 
 **Change**
@@ -317,7 +325,7 @@ Each item here is a refactor with no behaviour change. Land it behind the existi
 
 **Acceptance:** no type named `*Lease*` means "input control"; the capability grant/lease field names match across Rust, Swift, Kotlin and TypeScript (a fixture asserts the field set).
 
-### STR-05: Report the codec fallback (D3)
+### STR-05: Report the codec fallback (D3 approved)
 
 **Size:** S (0.5 day). **Change:** where the ADFP envelope falls back to the native codec, emit a typed `binding-unavailable` diagnostics event and increment a counter (`AirDesk/Core/CoreCutover.swift`, the Swift/Kotlin/WASM call sites). **Acceptance:** a test forces the fallback and asserts the event is recorded; the diagnostics view shows the count.
 
@@ -361,7 +369,7 @@ Each item here is a refactor with no behaviour change. Land it behind the existi
 | --- | --- | --- |
 | 1 | SEC-01, SEC-02, HYG-03, HYG-04, DUR-05/06 | Small, self-contained, removes a privacy leak and closes the fail-open lease defaults. |
 | 2-3 | SEC-04, DUR-01, DUR-02 | Peer binding needs the strict lease model; the journal fix is a prerequisite for the off-main-actor work. |
-| 3-5 | SEC-03 (after D1) | Largest item and the only one needing a new ADR. Independent of the structural work. |
+| 3-5 | SEC-03 | Largest item and the only one needing a new ADR. Independent of the structural work. |
 | 4 | DUR-03, DUR-04 | Both small and unblock UI truthfulness and sync correctness. |
 | 5-8 | STR-01 → STR-02 → STR-03 | Strictly ordered: the reducer first, then the container, then the actor boundary. |
 | 8-9 | STR-04 → STR-05 → STR-06 → STR-07 | Vocabulary and placement cleanup, low risk. |

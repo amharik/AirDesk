@@ -39,6 +39,8 @@ This index is the authoritative map of which decision is in force. An ADR's orig
 > **Execution note (2026-11-12):** User direction approved ADR-024 for the full shared-core boundary. The `core/` Cargo workspace and CI gate now exist with `airdesk-core`, `airdesk-protocol`, `airdesk-ffi` and `airdesk-wasm`; `core/airdeskd` remains a separate ADR-026 carve-out. P3-02/P3-03 moved packed/movement, one-euro, ADFP envelope and resource code into `core/airdesk-protocol` with legacy re-exports, P3-04 added the AD-PAIR-1 transcript/SAS/HKDF/scrypt schedule in `core/airdesk-pairing`; P3-05 added research-only RFC 9383 SPAKE2+ over P-256 with RFC-vector, `confirmV`-first, cofactor/subgroup and zeroization tests plus a non-authoritative UniFFI preview; P3-06 added generated UniFFI Swift/Kotlin bindings behind debug-only ABI smoke calls; and P3-07 added deterministic WASM smoke exports behind a browser adapter flag. P3-08 later added the staged cutover control plane and the iOS movement core path. The product owner accepted the SPAKE2+ review gate for the MVP on 2026-11-13; external independent audit remains recommended before general cutover, and every fixture-equality, platform, rollback and cutover gate remains in force.
 >
 > **Execution note (2026-12-02):** Product work and fabric research proceed in parallel under progressive, feature/platform-specific evidence gates. This supersedes the earlier execution notes above that paused all release sequencing until R6; those notes remain historical. R6 remains the broad architecture checkpoint, not a global implementation blocker. Hard privacy, authorization, crypto correctness, data-integrity, recovery and licensing requirements are unchanged.
+>
+> **Execution note (2026-12-07):** Owner approved the architecture-remediation decisions D1–D4: host-issued terminal grants (ADR-031), retain and repair the journal rather than adopt SQLite WAL, retain/report the codec fallback through a typed event and counter, and rename input leases to control tokens while preserving wire names until a protocol version bump. Implementation remains tracked in `milestones.md` M-R.
 
 | ADR | Decision | Decision status | Implementation status | Effective note |
 | --- | --- | --- | --- | --- |
@@ -72,6 +74,7 @@ This index is the authoritative map of which decision is in force. An ADR's orig
 | [028](028-operation-based-workspace-sync.md) | Operation-based workspace sync | Accepted | Core implemented | `core/airdesk-sync` merges globally identified operations in `(lamport, actor, id)` order, projects them through existing metadata and exposes a snapshot facade; UniFFI/WASM exports and the iOS/web cutover use the P3-08 flags with native fallback, while Android has no sync runtime and native removal remains gated |
 | [029](029-unkernel-linux-abi-execution-provider.md) | unkernel as a Linux-ABI execution provider | Accepted | Research trial | Two passing S6 runs recorded (boot ~95–111 ms, exec RTT p50 ~2 ms, `apk add` works); provider stays in `research/unkernel-probe/` pending GPL licensing review, offline distro-hosting decision and snapshot/PTY-resize measurements; not a Wanix replacement |
 | [030](030-airdeskd-fabric-bridge.md) | Iroh channel bridge for the persistent terminal daemon | Accepted | Host-side terminal fabric (P5-04) | Adds `airdeskd-fabric` binary and admits `iroh =1.4.1` into the airdeskd carve-out; bridge is a dumb Iroh↔Unix-socket pipe, leases/replay stay in the daemon; verified by `tests/fabric_bridge.rs` over an in-process Iroh pair |
+| [031](#adr-031-provider-issued-terminal-grants) | Provider-issued terminal grants and remediation rulings | Accepted | Implementation in progress | The host daemon issues signed terminal grants after peer authentication; D2–D4 remediation choices are owner-approved as recorded in the execution note above |
 
 ## Effective decisions
 
@@ -5829,3 +5832,39 @@ No host-side component connects the Iroh fabric to the daemon socket, so live pr
 
 ---
 
+# ADR-031: Provider-issued terminal grants
+
+- **Status:** Accepted (owner approval 2026-12-07; implementation and qualification gates remain open)
+- **Date:** 2026-12-07
+- **Deciders:** Product owner
+- **Scope:** `core/airdeskd`, terminal capability issuance, `SessionCoordinator` remote-provider flow
+- **Supersedes:** None
+- **Amends:** ADR-012 capability authorization; ADR-026 persistent PTY daemon boundary; ADR-030 terminal fabric bridge
+- **Related:** ADR-003, ADR-008, ADR-009, ADR-024, `docs/planning/architecture-remediation.md`, `milestones.md` M-R
+
+## Context
+
+The terminal fabric currently has strict local lease validation but no production grant issuer for a remote provider. The coordinator must not mint authority for a host it does not control, and the daemon must bind authorization to the authenticated fabric peer rather than an identity asserted in a terminal frame.
+
+## Decision
+
+1. The provider host daemon is the root issuer of terminal capability grants. The requester asks for a grant; it does not mint one locally. No local fallback is allowed for a remote provider.
+2. A v1 grant uses signed `COSE_Sign1` with Ed25519 and claims for issuer, subject, audience, capability URI `airdesk://pty/spawn`, session, operations, validity interval and unique token ID. Effective authority is scoped to `(workspace, session, requester, operations, expiry)`.
+3. The daemon verifies the issuer chain, signature, attenuation, validity interval and replay guard. The grant exchange occurs on a dedicated fabric channel after peer authentication and before any `Attach`, `Resize` or `Write` frame reaches the PTY path.
+4. Existing security invariants remain: transport identity is authenticated out of band; frame `client_id` is never caller identity; unauthenticated peers fail closed; grant scope cannot be widened.
+5. SEC-04's bridge maps each allowlisted Iroh endpoint id to its paired device id before the daemon authorizes a lease or grant. The endpoint id is not treated as a device id; the daemon compares the mapped device principal with the requester's identity.
+
+## Additional approved remediation rulings
+
+These choices are accepted alongside D1; their implementation remains tracked as separate M-R items:
+
+- **D2 / ADR-009:** retain the hand-rolled journal. Make its commit point recoverable and add bounded compaction; do not introduce SQLite WAL in this tranche. Revisit only if performance acceptance fails, with any dependency change reviewed under ADR-003.
+- **D3 / ADR-024:** retain the native codec fallback during rollout, but emit a typed `binding-unavailable` event and increment a diagnostic counter. Remove it only after the shared-core cutover gate is met.
+- **D4 / ADR-008:** use “control token” terminology for input arbitration and reserve “grant/lease” for authorization. Rename code symbols, but keep existing wire field names until a protocol version bump.
+
+## Consequences and open gates
+
+- `SEC-03` adds the issuer/verification flow and replaces coordinator-local remote-provider minting; implementation has not yet landed.
+- `SEC-04` provides an authenticated endpoint-to-device-id mapping for `SEC-03` to consume. The Unix socket additionally checks peer credentials and restrictive permissions.
+- Rust and Swift tests must prove valid issuance, invalid signatures, expiry, replay, scope widening, unknown issuers, unauthenticated attach denial and the absence of PTY bytes on denial.
+- The decision does not claim a production terminal deployment; Mac daemon/bridge wiring and physical-device qualification remain open.
