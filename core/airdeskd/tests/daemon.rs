@@ -380,6 +380,36 @@ fn lease_file_requires_v2_and_expiry() {
         LeaseRegistry::from_records(missing_expiry),
         Err(LeaseError::Parse(2))
     ));
+
+    let zero_expiry =
+        "lease-v2\nid=l workspace=w application=a requester=r session=s operations=attach expires_at=0";
+    assert!(matches!(
+        LeaseRegistry::from_records(zero_expiry),
+        Err(LeaseError::Invalid("expiry"))
+    ));
+    let duplicate_field =
+        "lease-v2\nid=l id=other workspace=w application=a requester=r session=s operations=attach expires_at=2000";
+    assert!(matches!(
+        LeaseRegistry::from_records(duplicate_field),
+        Err(LeaseError::Parse(2))
+    ));
+    let unknown_field =
+        "lease-v2\nid=l workspace=w application=a requester=r session=s operations=attach expires_at=2000 ignored=value";
+    assert!(matches!(
+        LeaseRegistry::from_records(unknown_field),
+        Err(LeaseError::Parse(2))
+    ));
+    let invalid_revocation_flag =
+        "lease-v2\nid=l workspace=w application=a requester=r session=s operations=attach expires_at=2000 revoked=yes";
+    assert!(matches!(
+        LeaseRegistry::from_records(invalid_revocation_flag),
+        Err(LeaseError::Parse(2))
+    ));
+    let duplicate_lease = "lease-v2\nid=l workspace=w application=a requester=r session=s operations=attach expires_at=2000\nid=l workspace=w application=a requester=r session=s operations=attach expires_at=2000";
+    assert!(matches!(
+        LeaseRegistry::from_records(duplicate_lease),
+        Err(LeaseError::Duplicate)
+    ));
 }
 
 #[test]

@@ -172,7 +172,18 @@ impl LeaseRegistry {
             let mut fields = HashMap::new();
             for part in line.split_whitespace() {
                 let (key, value) = part.split_once('=').ok_or(LeaseError::Parse(index + 1))?;
-                fields.insert(key, value);
+                if fields.insert(key, value).is_some() {
+                    return Err(LeaseError::Parse(index + 1));
+                }
+            }
+            if fields.keys().any(|key| {
+                !matches!(
+                    *key,
+                    "id" | "workspace" | "application" | "requester" | "session"
+                        | "operations" | "expires_at" | "revoked" | "cap_uri"
+                )
+            }) {
+                return Err(LeaseError::Parse(index + 1));
             }
             let required = |key: &str| {
                 fields
@@ -188,12 +199,17 @@ impl LeaseRegistry {
             let expires_at_ms = required("expires_at")?
                 .parse::<u64>()
                 .map_err(|_| LeaseError::Parse(index + 1))?;
-            let revoked = fields
-                .get("revoked")
-                .map(|value| matches!(*value, "1" | "true"))
-                .unwrap_or(false);
+            let revoked = match fields.get("revoked").copied() {
+                None | Some("0") | Some("false") => false,
+                Some("1") | Some("true") => true,
+                Some(_) => return Err(LeaseError::Parse(index + 1)),
+            };
+            let lease_id = required("id")?;
+            if registry.leases.contains_key(lease_id) {
+                return Err(LeaseError::Duplicate);
+            }
             let mut lease = TerminalLease::new(
-                required("id")?,
+                lease_id,
                 required("workspace")?,
                 required("application")?,
                 required("requester")?,
@@ -228,6 +244,7 @@ pub enum LeaseError {
     Operation(String),
     Invalid(&'static str),
     InvalidFormatVersion,
+    Duplicate,
     Parse(usize),
 }
 
@@ -253,6 +270,7 @@ impl fmt::Display for LeaseError {
             Self::InvalidFormatVersion => {
                 write!(formatter, "InvalidLease: expected lease-v2 format")
             }
+            Self::Duplicate => write!(formatter, "InvalidLease: duplicate lease id"),
             Self::Parse(line) => write!(formatter, "InvalidLease: parse error on line {line}"),
         }
     }
