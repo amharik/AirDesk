@@ -113,7 +113,7 @@ Owner-approved 2026-12-07. Implementation and verification remain tracked separa
 
 **Context.** The Mac host does not run `airdeskd` today (`AirDeskMac` has no daemon or bridge wiring), and nothing writes the `--lease-file`. The fabric terminal path therefore has no production issuer. This item builds the issuer rather than patching a live path. Do not present the path as working until it lands.
 
-**Current blockers.** SEC-02/SEC-04 acceptance checks have not yet passed. Beyond those dependencies, production integration needs a decision on how the Mac host runs the daemon/bridge and provisions trusted endpoint-to-device mappings and issuer keys from its pairing registry; the current repeated CLI mappings are static configuration only. No production lease-file provisioning path exists.
+**Current gate.** SEC-02/SEC-04 acceptance checks have not yet passed. The owner resolved the integration choices: install/manage `airdeskd` and `airdeskd-fabric` as separate per-user macOS services; load trusted endpoint-to-device mappings dynamically from the Mac pairing registry; keep the Mac device identity private key in Keychain behind a signing interface; trust same-UID processes for local daemon IPC. Implementation remains: service install/lifecycle, registry-to-service updates (including revocation), Keychain signing interface, and production lease-file provisioning.
 
 **Change**
 - **ADR-031**: "Terminal grant issuance and verification on the provider." Records that the provider (host daemon) issues root grants, the requester only requests them, and the effective scope is `(workspace, session, requester, operations, expiry)`.
@@ -122,7 +122,10 @@ Owner-approved 2026-12-07. Implementation and verification remain tracked separa
   - Verification mirrors `AirDesk/Capabilities/CapabilityAuthorizer.swift`: signature, issuer chain (root only, depth 0 for v1), attenuation, `nbf`/`exp`, and `jti` replay guard.
 - `core/airdeskd/src/session.rs`: add an `IssueLease` frame type. The daemon issues a grant only after it authenticates the peer and the request carries a valid session and requested operations.
 - `core/airdeskd/src/fabric.rs`: route the grant channel. The grant exchange happens before any `Attach`/`Write` frame is forwarded.
-- `AirDesk/Identity/DeviceRegistry` and the Mac peer registry: publish trusted peer Ed25519 keys to the daemon (the daemon needs the requester's key set to bind `sub`).
+- Install/manage `airdeskd` and `airdeskd-fabric` as separate per-user macOS services, with explicit lifecycle, restart and socket-path configuration.
+- Feed trusted endpoint-to-device mappings dynamically from the Mac pairing registry to the bridge and make revocation/removal take effect without restarting it.
+- Keep the Mac device identity private key in Keychain; expose signing operations through a Keychain-backed signer interface to the daemon, never export raw private-key bytes. Same-UID processes are trusted for the local daemon IPC boundary.
+- `AirDesk/Identity/DeviceRegistry` and the Mac peer registry: publish trusted peer Ed25519 public keys to the daemon (the daemon needs the requester's key set to bind `sub`).
 - `AirDesk/Session/SessionCoordinator.swift:941-973`: replace local minting with a request and await. The local `CapabilityLease` stays only for the phone-as-provider SSH path, renamed to make that explicit (`LocalSSHSessionGrant`).
 - `AirDesk/Remote/FabricTerminalDriver.swift`: carry the issued grant, not a bare `leaseId`.
 

@@ -5853,6 +5853,8 @@ The terminal fabric currently has strict local lease validation but no productio
 3. The daemon verifies the issuer chain, signature, attenuation, validity interval and replay guard. The grant exchange occurs on a dedicated fabric channel after peer authentication and before any `Attach`, `Resize` or `Write` frame reaches the PTY path.
 4. Existing security invariants remain: transport identity is authenticated out of band; frame `client_id` is never caller identity; unauthenticated peers fail closed; grant scope cannot be widened.
 5. SEC-04's bridge maps each allowlisted Iroh endpoint id to its paired device id before the daemon authorizes a lease or grant. The endpoint id is not treated as a device id; the daemon compares the mapped device principal with the requester's identity.
+6. The host daemon and fabric bridge are installed and managed as separate per-user macOS services. Trusted endpoint-to-device mappings are loaded dynamically from the Mac pairing registry.
+7. The Mac device identity private key remains in Keychain and signs through a Keychain-backed interface; raw private-key material is not exported to the daemon. Same-UID processes are trusted at the local daemon IPC boundary.
 
 ## Additional approved remediation rulings
 

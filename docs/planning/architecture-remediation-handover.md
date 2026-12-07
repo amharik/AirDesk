@@ -33,7 +33,7 @@ Tracker: `milestones.md`, section `M-R — Architecture remediation`. Scope and 
 
 - Done: SEC-01, HYG-03.
 - In progress, committed but unverified: SEC-02 (strict lease-record parser hardening) and SEC-04 (transport identity binding, Unix socket hardening and iOS pairing admission).
-- Blocked: SEC-03, until SEC-02/SEC-04 are verified and the Mac host integration decisions below are resolved.
+- Blocked: SEC-03, until SEC-02/SEC-04 are verified. The Mac host integration decisions are resolved and recorded below; implementation of those choices remains.
 - Pending: DUR-01–DUR-06, STR-01–STR-07, HYG-01, HYG-02 and HYG-04.
 
 ## Implementation recorded in the new commits
@@ -47,11 +47,11 @@ Tracker: `milestones.md`, section `M-R — Architecture remediation`. Scope and 
 
 ## Exact remaining blockers
 
-1. Verification: no daemon format/clippy/test run and no iOS fabric/pairing/workspace-sync tests or CI results exist for these commits. Keep SEC-02/SEC-04 in progress until all relevant checks pass and failures are fixed.
-2. Production host wiring: `AirDeskMac` does not launch `airdeskd` or `airdeskd-fabric`; no production component provisions the daemon `--lease-file`.
-3. Identity provisioning: the new endpoint-to-device mapping is static CLI configuration. A production pairing/registry path to provision and update mappings is not implemented.
-4. Grant-key custody: the host daemon’s Ed25519 issuer key source/provisioning path is undefined. D1 selects the daemon as issuer, but does not define how the daemon obtains a protected signing key from the Mac identity/Keychain boundary.
-5. Qualification: physical iOS↔Mac terminal flow and host deployment remain unqualified. SEC-03 must not be described as production-ready until grant issuance, verification, host wiring and denial-before-PTY tests pass.
+1. Verification: CI was triggered by the authorized push of `a8fa939`; GitHub reported 13 checks queued at the last status query. No results have been seen yet. Keep SEC-02/SEC-04 in progress until daemon format/clippy/tests and relevant iOS fabric/pairing/workspace-sync checks pass and failures are fixed. Do not repeatedly poll while checks are running.
+2. Service deployment decision is resolved: install/manage `airdeskd` and `airdeskd-fabric` as separate per-user macOS services. Their install, startup/restart lifecycle and socket configuration remain unimplemented; there is no production `--lease-file` provisioning path.
+3. Registry decision is resolved: mappings must be loaded dynamically from the Mac pairing registry. The current bridge only supports static CLI mappings; live provisioning and immediate revoke/removal updates remain unimplemented.
+4. Signing-key decision is resolved: use the Mac device identity Ed25519 key through a Keychain-backed signer interface; raw private-key bytes must not leave Keychain. The signer interface/service remains unimplemented.
+5. Same-UID processes are trusted for daemon IPC, as approved by the owner. Physical iOS↔Mac terminal flow and host deployment remain unqualified. SEC-03 must not be described as production-ready until grant issuance, verification, host wiring and denial-before-PTY tests pass.
 
 ## Verification to do
 
