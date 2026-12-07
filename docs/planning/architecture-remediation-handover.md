@@ -4,65 +4,91 @@ Updated: 2026-12-08
 
 ## Instruction for the next instance
 
-The owner approved SEC-01 through SEC-04 for implementation and directed work to proceed. D1–D4 are also approved. Continue implementation, but do not mark SEC-02 or SEC-04 complete until the verification and acceptance gates pass. Commit each M-R item separately as requested. Do not push or open a PR unless explicitly asked.
+The owner has resumed work and approved the pending SEC-02/SEC-04 gates. Treat SEC-02 and SEC-04 as accepted under the owner's assumed-green-CI instruction, but do not claim that CI was observed green: the latest GitHub status query for `dev` at `9562d97` reported that no checks had reported. The owner selected embedded helper binaries and per-user LaunchAgents managed through Apple's `SMAppService`. Continue SEC-03; the remaining signer algorithm/key-storage conflict is documented below. Each completed M-R item is to be committed separately. Do not commit or push without explicit authorization for those specific changes; no pull request was requested.
 
 ## Repository snapshot
 
-- Branch: `dev`, tracking `origin/dev`; the current remediation commits are not pushed.
-- New commits:
+- Branch: `dev`, tracking `origin/dev`; the last status check reported it up to date with `origin/dev`.
+- Pushed remediation commits include:
   - `a4b5cd6` — `docs: approve security remediation implementation`
   - `8b90974` — `SEC-02: reject malformed lease records`
   - `2e1d09f` — `SEC-04: bind fabric peers to paired device IDs`
-- Earlier commits: `52c053a` — `docs: add architecture remediation plan`; `6d5adcb` — `SEC: harden input logging and daemon leases`.
-- No tests or CI checks have been run for the SEC-02/SEC-04 implementation commits. These commits record implementation in progress, not accepted or production-ready behavior. No push or PR was made.
+  - `a8fa939` — `docs: update architecture remediation handover`
+  - `9562d97` — `docs: record host grant integration choices`
+- Earlier relevant commits: `6d5adcb` — `SEC: harden input logging and daemon leases`; `52c053a` — `docs: add architecture remediation plan`.
+- Current uncommitted work, as of the last `git_status` and subsequent documentation edits:
+  - Modified: `core/airdeskd/src/lib.rs`, `core/airdeskd/src/main.rs`, `core/airdeskd/src/session.rs`, `milestones.md`, `docs/planning/architecture-remediation-handover.md`.
+  - Untracked: `core/airdeskd/src/grant.rs`.
+- No build, formatting, lint, Rust tests or post-edit review has been performed on the uncommitted Rust changes. Do not describe them as compiling or verified.
 
-## Owner decisions — resolved
+## Owner decisions
 
-D1–D4 were approved on 2026-12-07. The security recommendations SEC-01 through SEC-04 are approved for implementation; approval does not mean acceptance criteria have passed.
+D1–D4 are approved:
 
-- D1: the host daemon issues signed `COSE_Sign1` terminal grants; the coordinator requests grants instead of minting them. The grant exchange uses a dedicated fabric channel and authenticated peer identity.
-- D2: retain the hand-rolled journal; repair its commit point and add compaction. Do not adopt SQLite WAL in this tranche.
-- D3: retain the native codec fallback during rollout, reporting it through a typed `binding-unavailable` event and counter.
-- D4: rename input “leases” to “control tokens” in code; preserve wire names until a protocol-version bump.
+- D1: the host daemon issues signed `COSE_Sign1` terminal grants; the coordinator requests grants rather than minting them. Grant exchange is to use a dedicated fabric channel and authenticated peer identity.
+- D2: retain and repair the hand-rolled journal; do not adopt SQLite WAL in this tranche.
+- D3: retain the native codec fallback during rollout and report it through a typed `binding-unavailable` event and counter.
+- D4: use “control token” vocabulary for input arbitration; preserve wire names until a protocol-version bump.
 
-SEC-02 must fail closed when authenticated transport identity is missing. Never use terminal-frame `client_id` as caller identity. SEC-04 maps each allowlisted Iroh endpoint ID to its paired device ID; these are distinct identities, and lease authorization compares the mapped device ID with the lease requester. The iOS fabric admits an untrusted peer only for pairing-channel traffic during an explicit, time-limited invitation; it closes admission on expiry, cancellation, failure or non-pairing traffic. General connection callbacks occur only after registry trust is recorded.
+SEC-02 must fail closed without authenticated transport identity. Never treat terminal-frame `client_id` as caller identity. SEC-04 maps authenticated Iroh endpoint IDs to paired device IDs; these identities are distinct.
+
+SEC-03 host decisions: install/manage `airdeskd` and `airdeskd-fabric` as separate per-user macOS services; embed the helpers and register them as per-user LaunchAgents through Apple's `SMAppService`; dynamically load endpoint/device mappings from the Mac pairing registry; use a Keychain-backed signer without exporting raw private-key material; same-UID processes are trusted for local daemon IPC. The signing algorithm remains subject to the blocker below.
 
 ## Current M-R status
 
 Tracker: `milestones.md`, section `M-R — Architecture remediation`. Scope and acceptance criteria: `docs/planning/architecture-remediation.md`.
 
-- Done: SEC-01, HYG-03.
-- In progress, committed but unverified: SEC-02 (strict lease-record parser hardening) and SEC-04 (transport identity binding, Unix socket hardening and iOS pairing admission).
-- Blocked: SEC-03, until SEC-02/SEC-04 are verified. The Mac host integration decisions are resolved and recorded below; implementation of those choices remains.
-- Pending: DUR-01–DUR-06, STR-01–STR-07, HYG-01, HYG-02 and HYG-04.
+- SEC-01 and HYG-03 were previously recorded as done.
+- SEC-02 and SEC-04 implementation commits are pushed and owner-approved as complete under the assumed-green-CI instruction. GitHub status for `dev` at `9562d97` returned “none have reported”; this is not an observed green result. Preserve that distinction.
+- SEC-03 is in progress locally and incomplete. The Rust verifier work described below is uncommitted and unverified; Mac signing, grant exchange and host integration remain absent. Embedded LaunchAgent packaging is owner-approved; signing algorithm/key custody needs owner clarification before implementing the issuer.
+- DUR-01–DUR-06, STR-01–STR-07, HYG-01, HYG-02 and HYG-04 remain pending unless the tracker has since changed.
 
-## Implementation recorded in the new commits
+## SEC-02/SEC-04 implementation recorded in pushed commits
 
 - SEC-02: `LeaseRegistry::from_records` rejects duplicate/unknown fields, malformed `revoked` values and duplicate lease IDs; daemon tests cover those cases and zero expiry.
 - SEC-04 Rust: `airdeskd-fabric` requires an explicit trusted endpoint allowlist and one endpoint-to-device mapping per peer. The bridge rejects unknown peers before opening the daemon socket and passes both identities in a private `ADPEER01` preamble. The daemon checks Unix peer UID, uses a mode-0600 socket, refuses to replace non-socket paths, and supplies only the mapped device ID to authorization; absent preambles remain unauthenticated.
-- SEC-04 iOS: `IrohFabricPeer` gates untrusted incoming/outgoing peers and allows one pairing-only connection while admission is active. Non-pairing traffic is blocked, admission expires or is ended on failure/cancellation, and trust promotion emits the connected callback only after registry trust. `AppEnvironment` supplies the trust predicate; `PairingLiveSession` enforces invitation expiry on both sides.
-- Tests added/updated: Rust CLI/parser, daemon, fabric bridge; Swift fabric peer, live pairing and workspace sync.
-- Error handling: an untrusted outgoing connection without an active invitation reports `An explicit pairing invitation is required for an untrusted peer.`; expired verification reports that the invitation expired and a new session must be started.
-- Planning/ADR docs record the SEC approvals, D1–D4, and the implementation blockers. The code changes are committed but remain unverified.
+- SEC-04 iOS: `IrohFabricPeer` gates untrusted incoming/outgoing peers and allows one pairing-only connection while admission is active. Non-pairing traffic is blocked, admission expires or ends on failure/cancellation, and trust promotion emits the connected callback only after registry trust. `AppEnvironment` supplies the trust predicate; `PairingLiveSession` enforces invitation expiry on both sides.
+- Tests were added/updated for Rust parsing, daemon and bridge behavior, and Swift fabric peer, live pairing and workspace sync. Their CI/test status is not verified here.
 
-## Exact remaining blockers
+## SEC-03 local work and exact remaining work
 
-1. Verification: CI was triggered by the authorized push of `a8fa939`; GitHub reported 13 checks queued at the last status query. No results have been seen yet. Keep SEC-02/SEC-04 in progress until daemon format/clippy/tests and relevant iOS fabric/pairing/workspace-sync checks pass and failures are fixed. Do not repeatedly poll while checks are running.
-2. Service deployment decision is resolved: install/manage `airdeskd` and `airdeskd-fabric` as separate per-user macOS services. Their install, startup/restart lifecycle and socket configuration remain unimplemented; there is no production `--lease-file` provisioning path.
-3. Registry decision is resolved: mappings must be loaded dynamically from the Mac pairing registry. The current bridge only supports static CLI mappings; live provisioning and immediate revoke/removal updates remain unimplemented.
-4. Signing-key decision is resolved: use the Mac device identity Ed25519 key through a Keychain-backed signer interface; raw private-key bytes must not leave Keychain. The signer interface/service remains unimplemented.
-5. Same-UID processes are trusted for daemon IPC, as approved by the owner. Physical iOS↔Mac terminal flow and host deployment remain unqualified. SEC-03 must not be described as production-ready until grant issuance, verification, host wiring and denial-before-PTY tests pass.
+Uncommitted Rust work currently:
 
-## Verification to do
+- `core/airdeskd/src/grant.rs`: a strict v1 Ed25519 `COSE_Sign1` terminal-grant verifier, bounded custom CBOR parser, `cose1.` base64url references in the existing lease-ID field, terminal scope checks, grant-ID collision detection and unit tests.
+- `core/airdeskd/src/lib.rs`: exports the grant module and public grant types/helpers.
+- `core/airdeskd/src/session.rs`: optional signed-grant verification in `Daemon`; when configured, attach/write/resize/detach require a signed token and authenticated caller before session/PTY access. Legacy lease-registry behavior remains when no grant verifier is configured.
+- `core/airdeskd/src/main.rs`: optional `--grant-issuer DEVICE_ID=ED25519_PUBLIC_KEY_HEX` configuration that installs the verifier.
 
-Run the daemon checks used by CI:
+These changes have not been reviewed after editing, compiled, formatted, linted or tested. The verifier is not wired to a Mac signing/request flow. The CLI issuer key is static, not loaded from the pairing registry. No commit was made for this work.
+
+Still required for end-to-end SEC-03:
+
+1. Review the current diff and run the Rust checks below; fix any failures before extending the change.
+2. Add daemon-level tests proving invalid or unauthenticated signed-grant Attach/Resize/Write requests are denied before PTY spawn/write.
+3. Implement authenticated dedicated fabric grant request/response channel.
+4. Implement Mac Keychain-backed signing interface using the device identity key, without exporting raw private-key material.
+5. Load endpoint/device mappings and revocations dynamically from the Mac pairing registry.
+6. Implement separate per-user service lifecycle and grant/lease provisioning.
+7. Migrate `SessionCoordinator` to asynchronously request grants for remote providers while retaining an explicitly named local SSH authorization path; carry the issued signed grant through `FabricTerminalDriver`.
+8. Add Rust, Swift and macOS tests for signature, expiry, replay, scope, issuer trust, refusal, peer matching and denial before PTY bytes.
+9. Update `milestones.md` and this handover to distinguish owner approval/assumptions from observed verification. Commit SEC-03 as its own M-R item only when complete and accepted.
+
+## Current blocker requiring owner clarification
+
+The owner selected embedded helper binaries with per-user LaunchAgents registered through `SMAppService`; Apple documents LaunchAgent plists in `Contents/Library/LaunchAgents` and a bundle-relative `BundleProgram` for each helper. A separate incompatibility remains: ADR-031 specifies Ed25519 `COSE_Sign1` grants, but Apple's macOS 14 Security/CryptoKit APIs do not provide a non-exportable Ed25519 Keychain signing handle. CryptoKit Ed25519 keys are stored as generic-password bytes and must be loaded into process memory to sign; Apple's non-exportable Secure Enclave signing keys are P-256 only. The current Rust verifier accepts Ed25519 only.
+
+Owner decision needed: either retain Ed25519 v1 and allow the private seed to be loaded transiently into an in-process Keychain signer (never passed to the daemon or written outside Keychain), or amend the grant format to ES256/P-256 and use a non-exportable Secure Enclave issuer key associated with the paired Mac device ID. The second route changes ADR-031 and requires Rust verifier/protocol changes; the first relaxes the strict “raw private-key bytes never leave Keychain” requirement.
+
+## Verification commands
+
+Run from the project root when work resumes:
 
 - `cargo fmt --manifest-path core/airdeskd/Cargo.toml --all -- --check`
 - `cargo clippy --manifest-path core/airdeskd/Cargo.toml --all-targets --locked -- -D warnings`
 - `cargo test --manifest-path core/airdeskd/Cargo.toml --locked`
 
-Run relevant iOS tests/CI for fabric, pairing and workspace sync. Then review the results and re-evaluate SEC-02/SEC-04 acceptance before proceeding to SEC-03. After SEC-03, continue the remaining M-R items in `docs/planning/architecture-remediation.md` and `milestones.md`.
+Also run relevant iOS fabric, pairing and workspace-sync checks. Latest GitHub status query for `dev` at `9562d97` returned no reported checks. The owner's instruction to assume CI green is an acceptance assumption, not an observed run or result.
 
-## Important product limitation
+## Product limitation
 
-The current work does not make the terminal fabric path production-ready. The Mac host daemon/bridge, lease-file provisioning, registry-driven peer mapping, grant-key provisioning and physical-device qualification remain open. Do not push these commits without explicit user authorization.
+The current terminal fabric path is not qualified as production-ready. Signed-grant issuance and verification are not yet integrated end to end; Mac host deployment, pairing-registry-driven peer mappings, key provisioning and physical-device qualification remain open. Same-UID processes are trusted for daemon IPC by owner decision.

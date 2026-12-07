@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::frame::{TerminalFrame, TerminalFrameType};
+use crate::grant::{token_from_lease_id, TerminalGrantError, TerminalGrantVerifier};
 use crate::lease::{LeaseError, LeaseRegistry, TerminalLease};
 use crate::pty::{PtyConfig, PtyHandle, PtySpawner};
 use crate::replay::{ReplayBuffer, DEFAULT_MAX_REPLAY_BYTES, DEFAULT_MAX_REPLAY_CHUNKS};
@@ -37,7 +38,9 @@ pub struct Daemon {
     config: DaemonConfig,
     spawner: Arc<dyn PtySpawner>,
     leases: Mutex<LeaseRegistry>,
+    terminal_grants: Option<TerminalGrantVerifier>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+
     now: Clock,
 }
 
@@ -52,9 +55,15 @@ impl Daemon {
             config,
             spawner,
             leases: Mutex::new(leases),
+            terminal_grants: None,
             sessions: Mutex::new(HashMap::new()),
             now,
         }
+    }
+
+    pub fn with_terminal_grants(mut self, verifier: TerminalGrantVerifier) -> Self {
+        self.terminal_grants = Some(verifier);
+        self
     }
 
     pub fn grant_lease(&self, lease: TerminalLease) -> Result<(), LeaseError> {
@@ -130,6 +139,26 @@ impl Daemon {
         caller_device_id: Option<&str>,
     ) -> Result<(), TerminalError> {
         let now = (self.now)();
+        if let Some(verifier) = &self.terminal_grants {
+            let caller_device_id = caller_device_id
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| TerminalError::Grant(TerminalGrantError::RequesterMismatch))?;
+            let encoded_token = frame
+                .lease_id
+                .as_deref()
+                .ok_or_else(|| TerminalError::Grant(TerminalGrantError::InvalidToken))?;
+            let token = token_from_lease_id(encoded_token).map_err(TerminalError::Grant)?;
+            return verifier
+                .verify(
+                    &token,
+                    caller_device_id,
+                    &frame.session_id,
+                    operation,
+                    now,
+                )
+                .map(|_| ())
+                .map_err(TerminalError::Grant);
+        }
         self.leases
             .lock()
             .unwrap()
@@ -371,6 +400,7 @@ fn send(sink: &SyncSender<TerminalFrame>, frame: TerminalFrame) -> Result<(), Te
 pub enum TerminalError {
     Invalid(String),
     Lease(LeaseError),
+    Grant(TerminalGrantError),
     SessionNotFound,
     TooManyClients,
     SlowClient,
@@ -384,6 +414,7 @@ impl fmt::Display for TerminalError {
         match self {
             Self::Invalid(field) => write!(formatter, "InvalidTerminalRequest: {field}"),
             Self::Lease(error) => write!(formatter, "{error}"),
+            Self::Grant(error) => write!(formatter, "{error}"),
             Self::SessionNotFound => write!(formatter, "TerminalSessionMissing: no such session"),
             Self::TooManyClients => {
                 write!(formatter, "TerminalBusy: the attachment limit was reached")

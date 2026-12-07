@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use airdeskd::{
-    serve_stdio, serve_unix, Clock, Daemon, DaemonConfig, LeaseRegistry, PtyConfig, UnixPtySpawner,
-    DEFAULT_MAX_REPLAY_BYTES,
+    serve_stdio, serve_unix, Clock, Daemon, DaemonConfig, LeaseRegistry, PtyConfig,
+    TerminalGrantVerifier, UnixPtySpawner, DEFAULT_MAX_REPLAY_BYTES,
 };
 
 struct Options {
@@ -17,6 +17,7 @@ struct Options {
     columns: u16,
     rows: u16,
     lease_file: Option<PathBuf>,
+    grant_issuer: Option<(String, [u8; 32])>,
     max_replay_bytes: usize,
     max_clients: usize,
 }
@@ -57,7 +58,12 @@ fn main() {
     config.max_replay_bytes = options.max_replay_bytes;
     config.max_clients = options.max_clients;
     let now: Clock = Arc::new(epoch_millis);
-    let daemon = Arc::new(Daemon::new(config, Arc::new(UnixPtySpawner), leases, now));
+    let daemon = Daemon::new(config, Arc::new(UnixPtySpawner), leases, now);
+    let daemon = match options.grant_issuer {
+        Some((issuer, public_key)) => daemon.with_terminal_grants(TerminalGrantVerifier::new(issuer, public_key)),
+        None => daemon,
+    };
+    let daemon = Arc::new(daemon);
 
     if options.stdio {
         if let Err(error) = serve_stdio(daemon) {
@@ -82,6 +88,7 @@ fn parse_args() -> Result<Options, String> {
     let mut columns = 80;
     let mut rows = 24;
     let mut lease_file = None;
+    let mut grant_issuer = None;
     let mut max_replay_bytes = DEFAULT_MAX_REPLAY_BYTES;
     let mut max_clients = 8;
     let mut arguments = env::args().skip(1);
@@ -102,12 +109,14 @@ fn parse_args() -> Result<Options, String> {
             "--cols" => columns = parse(value()?, "columns")?,
             "--rows" => rows = parse(value()?, "rows")?,
             "--lease-file" => lease_file = Some(PathBuf::from(value()?)),
+            "--grant-issuer" => grant_issuer = Some(parse_grant_issuer(&value()?)?),
             "--max-replay-bytes" => max_replay_bytes = parse(value()?, "max replay bytes")?,
             "--max-clients" => max_clients = parse(value()?, "max clients")?,
             "--help" | "-h" => {
                 println!(
                     "airdeskd (--socket PATH | --stdio) [--shell PATH] [--cols N] [--rows N]\n\
-                     \x20        [--lease-file PATH (lease-v2)] [--max-replay-bytes N] [--max-clients N] [-- ARGS...]"
+                     \x20        [--lease-file PATH (lease-v2)] [--grant-issuer DEVICE_ID=ED25519_PUBLIC_KEY_HEX]\n\
+                     \x20        [--max-replay-bytes N] [--max-clients N] [-- ARGS...]"
                 );
                 process::exit(0);
             }
@@ -131,9 +140,29 @@ fn parse_args() -> Result<Options, String> {
         columns,
         rows,
         lease_file,
+        grant_issuer,
         max_replay_bytes,
         max_clients,
     })
+}
+
+fn parse_grant_issuer(value: &str) -> Result<(String, [u8; 32]), String> {
+    let (device_id, encoded_key) = value
+        .split_once('=')
+        .ok_or_else(|| "--grant-issuer requires DEVICE_ID=ED25519_PUBLIC_KEY_HEX".to_string())?;
+    if device_id.is_empty() || device_id.len() > 256 || device_id.contains(char::is_control) {
+        return Err("--grant-issuer has an invalid device id".to_string());
+    }
+    if encoded_key.len() != 64 {
+        return Err("--grant-issuer public key must be 32-byte hex".to_string());
+    }
+    let mut public_key = [0u8; 32];
+    for (index, pair) in encoded_key.as_bytes().chunks_exact(2).enumerate() {
+        let text = std::str::from_utf8(pair).map_err(|_| "invalid grant issuer key".to_string())?;
+        public_key[index] = u8::from_str_radix(text, 16)
+            .map_err(|_| "invalid grant issuer key".to_string())?;
+    }
+    Ok((device_id.to_string(), public_key))
 }
 
 fn parse<T: std::str::FromStr>(value: String, name: &str) -> Result<T, String> {

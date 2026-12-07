@@ -1,5 +1,6 @@
 pub mod fabric;
 pub mod frame;
+pub mod grant;
 pub mod lease;
 pub mod pty;
 pub mod replay;
@@ -8,6 +9,7 @@ pub mod session;
 
 pub use fabric::{FabricBridge, TERMINAL_ALPN, TERMINAL_CHANNEL};
 pub use frame::{FrameError, TerminalFrame, TerminalFrameType, MAX_FRAME_BYTES};
+pub use grant::{lease_id_for_token, token_from_lease_id, TerminalGrantClaims, TerminalGrantError, TerminalGrantVerifier};
 pub use lease::{LeaseError, LeaseRegistry, TerminalLease, CAPABILITY_URI};
 pub use pty::{PtyConfig, PtyHandle, PtySpawner, SpawnedPty, UnixPtySpawner};
 pub use replay::{
