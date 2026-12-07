@@ -22,7 +22,17 @@ protocol AdPairLivePeer: AnyObject {
     func start(relayPolicy: IrohRelayPolicy) async
     func connect(to ticket: String, expectedEndpointID: String?) async throws
     func disconnect(from endpointID: String)
+    func beginPairingAdmission(until deadline: Date?)
+    func promotePairingPeerToTrusted()
+    func endPairingAdmission()
     func sendPairing(_ payload: Data) -> Bool
+}
+
+@MainActor
+extension AdPairLivePeer {
+    func beginPairingAdmission(until deadline: Date?) {}
+    func promotePairingPeerToTrusted() {}
+    func endPairingAdmission() {}
 }
 
 @MainActor
@@ -71,6 +81,7 @@ final class AdPairLiveSession: ObservableObject {
     private let randomBytes: (Int) throws -> Data
     private var coordinator: AdPairCoordinator?
     private var result: AdPairResult?
+    private var pairingDeadline: Date?
     private var callbackInstalled = false
     private var operationID = UUID()
 
@@ -108,6 +119,9 @@ final class AdPairLiveSession: ObservableObject {
         do {
             try await ensurePeerReady(requireTicket: true)
             guard operationID == operation else { return }
+            let admissionDeadline = now().addingTimeInterval(expiresIn)
+            pairingDeadline = admissionDeadline
+            peer.beginPairingAdmission(until: admissionDeadline)
             let binding = try AdPairChannelBinding(
                 kind: .irohEndpoint,
                 value: peer.endpointID
@@ -134,6 +148,7 @@ final class AdPairLiveSession: ObservableObject {
             state = .waitingForController
         } catch {
             guard operationID == operation else { return }
+            peer.endPairingAdmission()
             fail(error)
             throw error
         }
@@ -164,6 +179,9 @@ final class AdPairLiveSession: ObservableObject {
             }
             try await ensurePeerReady(requireTicket: false)
             guard operationID == operation else { return }
+            let admissionDeadline = parsed.offer.expiresAt
+            pairingDeadline = admissionDeadline
+            peer.beginPairingAdmission(until: admissionDeadline)
             try await peer.connect(
                 to: ticket,
                 expectedEndpointID: parsed.offer.channelBinding.value
@@ -208,6 +226,11 @@ final class AdPairLiveSession: ObservableObject {
         guard state == .awaitingUserVerification, let result else {
             throw AdPairLiveError.invalidState
         }
+        guard pairingDeadline.map({ now() < $0 }) ?? false else {
+            let error = AdPairLiveError.invitationExpired
+            fail(error)
+            throw error
+        }
         let normalized = entered.trimmingCharacters(in: .whitespacesAndNewlines)
         guard normalized == result.shortAuthenticationString else {
             throw AdPairLiveError.shortAuthenticationStringMismatch
@@ -219,11 +242,16 @@ final class AdPairLiveSession: ObservableObject {
                 endpointId: peer.remoteEndpointID
             )
         }
+        peer.promotePairingPeerToTrusted()
+        peer.endPairingAdmission()
+        pairingDeadline = nil
         state = .completed
         return result.sessionKeys
     }
 
     func cancel() {
+        peer.endPairingAdmission()
+        pairingDeadline = nil
         operationID = UUID()
         if callbackInstalled {
             peer.onPairingMessage = nil
@@ -364,6 +392,8 @@ final class AdPairLiveSession: ObservableObject {
     }
 
     private func fail(_ error: Error) {
+        peer.endPairingAdmission()
+        pairingDeadline = nil
         let message = error.localizedDescription
         lastError = message
         state = .failed(message)
@@ -373,6 +403,7 @@ final class AdPairLiveSession: ObservableObject {
 enum AdPairLiveError: Swift.Error, Equatable, LocalizedError {
     case invalidState
     case shortAuthenticationStringMismatch
+    case invitationExpired
     case peerUnavailable(String)
 
     var errorDescription: String? {
@@ -380,6 +411,8 @@ enum AdPairLiveError: Swift.Error, Equatable, LocalizedError {
         case .invalidState: return "The pairing session is not in the expected state."
         case .shortAuthenticationStringMismatch:
             return "The pairing verification code does not match."
+        case .invitationExpired:
+            return "The pairing invitation has expired. Start a new pairing session."
         case .peerUnavailable(let detail): return detail
         }
     }

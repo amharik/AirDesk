@@ -150,6 +150,8 @@ final class WorkspaceSyncSessionTests: XCTestCase {
 
         await hostPeer.start(relayPolicy: .directOnly)
         await controllerPeer.start(relayPolicy: .directOnly)
+        hostPeer.isTrustedPeerEndpoint = { $0 == controllerPeer.endpointID }
+        controllerPeer.isTrustedPeerEndpoint = { $0 == hostPeer.endpointID }
         try await controllerPeer.connect(to: hostPeer.ticket)
         await fulfillment(of: [connected], timeout: 10)
 

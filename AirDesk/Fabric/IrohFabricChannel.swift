@@ -82,6 +82,7 @@ enum IrohFabricError: LocalizedError, Equatable {
     case movementIsDatagramOnly
     case endpointClosed
     case endpointIdentityMismatch
+    case pairingAdmissionRequired
 
     var errorDescription: String? {
         switch self {
@@ -96,6 +97,7 @@ enum IrohFabricError: LocalizedError, Equatable {
         case .movementIsDatagramOnly: return "Movement must be sent as a datagram, not a reliable stream."
         case .endpointClosed: return "The Iroh endpoint is closed."
         case .endpointIdentityMismatch: return "The connected endpoint does not match the trusted peer identity."
+        case .pairingAdmissionRequired: return "An explicit pairing invitation is required for an untrusted peer."
         }
     }
 }

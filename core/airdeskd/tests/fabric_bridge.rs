@@ -63,7 +63,12 @@ impl airdeskd::PtyHandle for FakeHandle {
     fn close(&mut self) {}
 }
 
-fn start_daemon(spawner: FakeSpawner, path: &std::path::Path, stop: Arc<AtomicBool>) {
+fn start_daemon(
+    spawner: FakeSpawner,
+    path: &std::path::Path,
+    requester: &str,
+    stop: Arc<AtomicBool>,
+) {
     let now: Clock = Arc::new(|| 1_000);
     let daemon = Daemon::new(
         DaemonConfig::new(PtyConfig::shell("/bin/sh", Vec::new(), 80, 24)),
@@ -75,7 +80,7 @@ fn start_daemon(spawner: FakeSpawner, path: &std::path::Path, stop: Arc<AtomicBo
         "lease-1",
         "workspace",
         "application",
-        "requester",
+        requester,
         "s1",
         2_000,
         ["attach", "write", "resize", "detach"],
@@ -137,11 +142,11 @@ async fn receive_frame(connection: &iroh::endpoint::Connection) -> TerminalFrame
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn fabric_bridge_denies_requests_without_authenticated_peer_identity() {
+async fn fabric_bridge_closes_untrusted_peers_before_opening_the_daemon_socket() {
     let spawner = FakeSpawner::default();
     let state = spawner.0.clone();
     let socket_path = std::env::temp_dir().join(format!(
-        "airdeskd-fabric-test-{}-{}.sock",
+        "airdeskd-fabric-untrusted-{}-{}.sock",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -149,28 +154,71 @@ async fn fabric_bridge_denies_requests_without_authenticated_peer_identity() {
             .as_nanos()
     ));
     let stop = Arc::new(AtomicBool::new(false));
-    start_daemon(spawner, &socket_path, stop.clone());
+    start_daemon(spawner, &socket_path, "requester", stop.clone());
 
     let bridge_endpoint = bind_loopback().await;
     let bridge_addr = bridge_endpoint.addr();
     let bridge_socket = socket_path.clone();
-    let router = FabricBridge::new(move || UnixStream::connect(&bridge_socket))
-        .serve(bridge_endpoint.clone());
+    let connector_calls = Arc::new(AtomicUsize::new(0));
+    let calls = connector_calls.clone();
+    let router = FabricBridge::new(
+        move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            UnixStream::connect(&bridge_socket)
+        },
+        Vec::new(),
+    )
+    .serve(bridge_endpoint.clone());
 
     let client_endpoint = bind_loopback().await;
+    let connection = client_endpoint.connect(bridge_addr, TERMINAL_ALPN).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), connection.closed())
+        .await
+        .expect("untrusted connection should be closed");
+
+    assert_eq!(connector_calls.load(Ordering::SeqCst), 0);
+    assert!(state.written.lock().unwrap().is_empty());
+    assert_eq!(state.spawns.load(Ordering::SeqCst), 0);
+
+    client_endpoint.close().await;
+    router.shutdown().await.unwrap();
+    bridge_endpoint.close().await;
+    stop.store(true, Ordering::SeqCst);
+    let _ = std::fs::remove_file(&socket_path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fabric_bridge_hands_authenticated_endpoint_identity_to_the_daemon() {
+    let spawner = FakeSpawner::default();
+    let state = spawner.0.clone();
+    let socket_path = std::env::temp_dir().join(format!(
+        "airdeskd-fabric-trusted-{}-{}.sock",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let stop = Arc::new(AtomicBool::new(false));
+    let client_endpoint = bind_loopback().await;
+    let peer_id = client_endpoint.addr().id.to_string();
+    start_daemon(spawner, &socket_path, "controller-device", stop.clone());
+
+    let bridge_endpoint = bind_loopback().await;
+    let bridge_addr = bridge_endpoint.addr();
+    let bridge_socket = socket_path.clone();
+    let router = FabricBridge::new(
+        move || UnixStream::connect(&bridge_socket),
+        vec![(peer_id, "controller-device".to_string())],
+    )
+    .serve(bridge_endpoint.clone());
     let connection = client_endpoint.connect(bridge_addr, TERMINAL_ALPN).await.unwrap();
 
     let attach = TerminalFrame::attach("s1", "client-iroh", "lease-1", 0);
     send_wire(&connection, &attach.encode().unwrap()).await;
     let response = receive_frame(&connection).await;
-    assert_eq!(response.frame_type, TerminalFrameType::Error);
-    assert!(response
-        .message
-        .as_deref()
-        .unwrap_or_default()
-        .contains("caller identity is required"));
-    assert!(state.written.lock().unwrap().is_empty());
-    assert_eq!(state.spawns.load(Ordering::SeqCst), 0);
+    assert_eq!(response.frame_type, TerminalFrameType::Attached);
+    assert_eq!(state.spawns.load(Ordering::SeqCst), 1);
 
     connection.close(0u32.into(), b"test-done");
     client_endpoint.close().await;

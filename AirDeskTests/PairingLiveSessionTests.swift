@@ -10,6 +10,12 @@ final class PairingLiveSessionTests: XCTestCase {
         let controllerRegistry = try DeviceRegistry(storage: InMemoryDeviceRegistryStorage())
         let hostPeer = IrohFabricPeer(identitySeed: Data(repeating: 0x51, count: 32))
         let controllerPeer = IrohFabricPeer(identitySeed: Data(repeating: 0x52, count: 32))
+        hostPeer.isTrustedPeerEndpoint = {
+            $0 == controllerPeer.endpointID && hostRegistry.isTrusted(deviceId: controllerIdentity.deviceId)
+        }
+        controllerPeer.isTrustedPeerEndpoint = {
+            $0 == hostPeer.endpointID && controllerRegistry.isTrusted(deviceId: hostIdentity.deviceId)
+        }
         let host = AdPairLiveSession(
             role: .host,
             identity: hostIdentity,
@@ -76,6 +82,12 @@ final class PairingLiveSessionTests: XCTestCase {
         let controllerRegistry = try DeviceRegistry(storage: InMemoryDeviceRegistryStorage())
         let hostPeer = IrohFabricPeer(identitySeed: Data(repeating: 0x61, count: 32))
         let controllerPeer = IrohFabricPeer(identitySeed: Data(repeating: 0x62, count: 32))
+        hostPeer.isTrustedPeerEndpoint = {
+            $0 == controllerPeer.endpointID && hostRegistry.isTrusted(deviceId: controllerIdentity.deviceId)
+        }
+        controllerPeer.isTrustedPeerEndpoint = {
+            $0 == hostPeer.endpointID && controllerRegistry.isTrusted(deviceId: hostIdentity.deviceId)
+        }
         let host = AdPairLiveSession(
             role: .host,
             identity: hostIdentity,
@@ -125,6 +137,65 @@ final class PairingLiveSessionTests: XCTestCase {
 
         await hostPeer.stop()
         await controllerPeer.stop()
+    }
+
+    func testExpiredPairingInvitationCannotPromotePendingPeerToTrusted() async throws {
+        let hostIdentity = try DeviceIdentity()
+        let controllerIdentity = try DeviceIdentity()
+        let hostRegistry = try DeviceRegistry(storage: InMemoryDeviceRegistryStorage())
+        let controllerRegistry = try DeviceRegistry(storage: InMemoryDeviceRegistryStorage())
+        let hostPeer = IrohFabricPeer(identitySeed: Data(repeating: 0x71, count: 32))
+        let controllerPeer = IrohFabricPeer(identitySeed: Data(repeating: 0x72, count: 32))
+        var hostNow = Date()
+        var controllerNow = hostNow
+        hostPeer.isTrustedPeerEndpoint = {
+            $0 == controllerPeer.endpointID && hostRegistry.isTrusted(deviceId: controllerIdentity.deviceId)
+        }
+        controllerPeer.isTrustedPeerEndpoint = {
+            $0 == hostPeer.endpointID && controllerRegistry.isTrusted(deviceId: hostIdentity.deviceId)
+        }
+        let host = AdPairLiveSession(
+            role: .host,
+            identity: hostIdentity,
+            peer: hostPeer,
+            registry: hostRegistry,
+            now: { hostNow }
+        )
+        let controller = AdPairLiveSession(
+            role: .controller,
+            identity: controllerIdentity,
+            peer: controllerPeer,
+            registry: controllerRegistry,
+            now: { controllerNow }
+        )
+        defer {
+            Task { @MainActor in
+                host.cancel()
+                controller.cancel()
+                await hostPeer.stop()
+                await controllerPeer.stop()
+            }
+        }
+
+        try await host.startHost(mode: .pin)
+        try await controller.join(code: try XCTUnwrap(host.code), pin: try XCTUnwrap(host.pin))
+        try await waitFor(host, state: .awaitingUserVerification)
+        try await waitFor(controller, state: .awaitingUserVerification)
+
+        hostNow = hostNow.addingTimeInterval(61)
+        controllerNow = controllerNow.addingTimeInterval(61)
+        XCTAssertThrowsError(
+            try host.confirmShortAuthenticationString(try XCTUnwrap(host.shortAuthenticationString))
+        ) {
+            XCTAssertEqual($0 as? AdPairLiveError, .invitationExpired)
+        }
+        XCTAssertThrowsError(
+            try controller.confirmShortAuthenticationString(try XCTUnwrap(controller.shortAuthenticationString))
+        ) {
+            XCTAssertEqual($0 as? AdPairLiveError, .invitationExpired)
+        }
+        XCTAssertFalse(hostRegistry.isTrusted(deviceId: controllerIdentity.deviceId))
+        XCTAssertFalse(controllerRegistry.isTrusted(deviceId: hostIdentity.deviceId))
     }
 
     private func waitFor(

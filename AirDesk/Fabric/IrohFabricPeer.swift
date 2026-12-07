@@ -41,6 +41,7 @@ final class IrohFabricPeer: ObservableObject {
     var onSyncEnvelope: ((Data) -> Void)?
     var onPairingMessage: ((Data) -> Void)?
     var onTerminalFrame: ((Data) -> Void)?
+    var isTrustedPeerEndpoint: ((String) -> Bool)?
     var onPeerConnected: ((String) -> Void)?
     var onPeerDisconnected: ((String) -> Void)?
 
@@ -64,6 +65,11 @@ final class IrohFabricPeer: ObservableObject {
     private var receiveTasks: [String: Task<Void, Never>] = [:]
     private var activeRemoteID: String?
     private var pairingRemoteID: String?
+    private var pairingAdmissionEnabled = false
+    private var pairingAdmissionDeadline: Date?
+    private var pairingAdmissionID: UUID?
+    private var pairingAdmissionTask: Task<Void, Never>?
+    private var pairingOnlyConnections = Set<String>()
     private var reliableSendTails: [SendQueueKey: Task<Void, Never>] = [:]
     private var reliableSendTokens: [SendQueueKey: UUID] = [:]
     private var reliableSendTasks: [SendQueueKey: [UUID: Task<Void, Never>]] = [:]
@@ -126,11 +132,17 @@ final class IrohFabricPeer: ObservableObject {
         cancelQueuedSends()
         stopDiagnosticsTimer()
 
-        let connectedIDs = Array(connections.keys)
+        let connectedIDs = connections.keys.filter { !pairingOnlyConnections.contains($0) }
         for connection in connections.values {
             connection.close()
         }
         connections.removeAll()
+        pairingOnlyConnections.removeAll()
+        pairingAdmissionTask?.cancel()
+        pairingAdmissionTask = nil
+        pairingAdmissionID = nil
+        pairingAdmissionEnabled = false
+        pairingAdmissionDeadline = nil
         receiveTasks.values.forEach { $0.cancel() }
         receiveTasks.removeAll()
         activeRemoteID = nil
@@ -164,7 +176,12 @@ final class IrohFabricPeer: ObservableObject {
                 connection.close()
                 throw IrohFabricError.endpointIdentityMismatch
             }
-            adopt(connection, isOutgoing: true)
+            let pairingOnly = isTrustedPeerEndpoint?(connection.remoteEndpointID) != true
+            guard !pairingOnly || (pairingAdmissionIsOpen && pairingOnlyConnections.isEmpty) else {
+                connection.close()
+                throw IrohFabricError.pairingAdmissionRequired
+            }
+            adopt(connection, isOutgoing: true, pairingOnly: pairingOnly)
         } catch {
             state = transportStateAfterFailure()
             lastError = error.localizedDescription
@@ -176,6 +193,52 @@ final class IrohFabricPeer: ObservableObject {
         connections[endpointID] != nil
     }
 
+    func beginPairingAdmission(until deadline: Date? = nil) {
+        endPairingAdmission()
+        let admissionID = UUID()
+        pairingAdmissionID = admissionID
+        pairingAdmissionEnabled = true
+        pairingAdmissionDeadline = deadline
+        guard let deadline else { return }
+
+        let delay = max(0, deadline.timeIntervalSinceNow)
+        let nanoseconds = UInt64(min(delay, 86_400) * 1_000_000_000)
+        pairingAdmissionTask = Task { @MainActor [weak self] in
+            if nanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: nanoseconds)
+            }
+            guard !Task.isCancelled, self?.pairingAdmissionID == admissionID else { return }
+            self?.endPairingAdmission()
+        }
+    }
+
+    func promotePairingPeerToTrusted() {
+        guard let endpointID = pairingRemoteID,
+              pairingOnlyConnections.contains(endpointID),
+              isTrustedPeerEndpoint?(endpointID) == true else { return }
+        pairingOnlyConnections.remove(endpointID)
+        if activeRemoteID == nil {
+            activeRemoteID = endpointID
+        }
+        refreshDiagnostics()
+        onPeerConnected?(endpointID)
+    }
+
+    func endPairingAdmission() {
+        pairingAdmissionTask?.cancel()
+        pairingAdmissionTask = nil
+        pairingAdmissionID = nil
+        pairingAdmissionEnabled = false
+        pairingAdmissionDeadline = nil
+        let untrusted = pairingOnlyConnections.filter {
+            isTrustedPeerEndpoint?($0) != true
+        }
+        for endpointID in untrusted {
+            connections[endpointID]?.close()
+            removeConnection(endpointID)
+        }
+    }
+
     func disconnect(from endpointID: String) {
         guard let connection = connections[endpointID] else { return }
         cancelQueuedSends(for: endpointID)
@@ -185,11 +248,17 @@ final class IrohFabricPeer: ObservableObject {
 
     func disconnect() {
         cancelQueuedSends()
-        let connectedIDs = Array(connections.keys)
+        let connectedIDs = connections.keys.filter { !pairingOnlyConnections.contains($0) }
         for connection in connections.values {
             connection.close()
         }
         connections.removeAll()
+        pairingOnlyConnections.removeAll()
+        pairingAdmissionTask?.cancel()
+        pairingAdmissionTask = nil
+        pairingAdmissionID = nil
+        pairingAdmissionEnabled = false
+        pairingAdmissionDeadline = nil
         receiveTasks.values.forEach { $0.cancel() }
         receiveTasks.removeAll()
         activeRemoteID = nil
@@ -205,6 +274,7 @@ final class IrohFabricPeer: ObservableObject {
     @discardableResult
     func sendInput(_ event: InputEvent) -> Bool {
         guard let remoteID = activeRemoteID,
+              isTrustedPeerEndpoint?(remoteID) == true,
               let connection = connections[remoteID] else { return false }
 
         let packet: IrohFabricInputPacket
@@ -257,7 +327,8 @@ final class IrohFabricPeer: ObservableObject {
         to remoteID: String? = nil
     ) -> Bool {
         guard let remoteID = remoteID ?? activeRemoteID,
-              let connection = connections[remoteID] else {
+              let connection = connections[remoteID],
+              canSend(channel: channel, to: remoteID) else {
             return false
         }
         guard !payload.isEmpty, payload.count <= IrohFabricFrame.maximumReliablePayload else {
@@ -283,7 +354,8 @@ final class IrohFabricPeer: ObservableObject {
         let previous = reliableSendTails[key]
         let task = Task { @MainActor [weak self] in
             _ = await previous?.value
-            guard !Task.isCancelled else {
+            guard !Task.isCancelled,
+                  self?.canSend(channel: channel, to: remoteID) == true else {
                 self?.finishReliableSend(key, token: token)
                 return
             }
@@ -317,6 +389,7 @@ final class IrohFabricPeer: ObservableObject {
                       let pending = self.pendingMovements.removeValue(forKey: remoteID) else {
                     break
                 }
+                guard self.isTrustedPeerEndpoint?(remoteID) == true else { continue }
                 do {
                     try await pending.connection.send(pending.payload, channel: .movement)
                 } catch {
@@ -371,25 +444,42 @@ final class IrohFabricPeer: ObservableObject {
             let incoming = await transport.incoming
             for await connection in incoming {
                 guard let self else { return }
-                self.adopt(connection, isOutgoing: false)
+                let isTrusted = self.isTrustedPeerEndpoint?(connection.remoteEndpointID) == true
+                let pairingOnly = !isTrusted
+                    && self.pairingAdmissionIsOpen
+                    && self.pairingOnlyConnections.isEmpty
+                guard isTrusted || pairingOnly else {
+                    connection.close()
+                    continue
+                }
+                self.adopt(connection, isOutgoing: false, pairingOnly: pairingOnly)
             }
         }
     }
 
-    private func adopt(_ connection: IrohFabricConnection, isOutgoing: Bool) {
+    private func adopt(
+        _ connection: IrohFabricConnection,
+        isOutgoing: Bool,
+        pairingOnly: Bool = false
+    ) {
         let id = connection.remoteEndpointID
         connections[id] = connection
-        if activeRemoteID == nil || isOutgoing {
+        if !pairingOnly, (activeRemoteID == nil || isOutgoing) {
             activeRemoteID = id
         }
-        if isOutgoing {
+        if isOutgoing || pairingOnly {
             pairingRemoteID = id
+        }
+        if pairingOnly {
+            pairingOnlyConnections.insert(id)
         }
         connectionCount = connections.count
         state = .connected
         refreshDiagnostics()
         startDiagnosticsTimer()
-        onPeerConnected?(id)
+        if !pairingOnly {
+            onPeerConnected?(id)
+        }
 
         receiveTasks[id]?.cancel()
         receiveTasks[id] = Task { @MainActor [weak self, weak connection] in
@@ -403,6 +493,19 @@ final class IrohFabricPeer: ObservableObject {
     }
 
     private func handle(_ message: IrohFabricMessage, from remoteID: String) {
+        if isTrustedPeerEndpoint?(remoteID) != true {
+            guard pairingOnlyConnections.contains(remoteID),
+                  pairingAdmissionIsOpen,
+                  case .reliable(.pairing, let payload) = message else {
+                connections[remoteID]?.close()
+                removeConnection(remoteID)
+                return
+            }
+            pairingRemoteID = remoteID
+            onPairingMessage?(payload)
+            return
+        }
+
         switch message {
         case .invalid(let reason):
             lastError = reason
@@ -437,25 +540,47 @@ final class IrohFabricPeer: ObservableObject {
 
     private func removeConnection(_ id: String) {
         guard connections.removeValue(forKey: id) != nil else { return }
+        let wasPairingOnly = pairingOnlyConnections.remove(id) != nil
         cancelQueuedSends(for: id)
         receiveTasks.removeValue(forKey: id)?.cancel()
         connectionCount = connections.count
         if activeRemoteID == id {
-            activeRemoteID = connections.keys.sorted().first
+            activeRemoteID = connections.keys
+                .filter { !pairingOnlyConnections.contains($0) }
+                .sorted()
+                .first
         }
         if pairingRemoteID == id {
             pairingRemoteID = nil
         }
         refreshDiagnostics()
-        onPeerDisconnected?(id)
+        if !wasPairingOnly {
+            onPeerDisconnected?(id)
+        }
         if connections.isEmpty {
             stopDiagnosticsTimer()
             state = transport == nil ? .stopped : .ready
         }
     }
 
+    private var pairingAdmissionIsOpen: Bool {
+        guard pairingAdmissionEnabled else { return false }
+        return pairingAdmissionDeadline.map { $0 > Date() } ?? true
+    }
+
+    private func canSend(channel: IrohFabricChannel, to remoteID: String) -> Bool {
+        if isTrustedPeerEndpoint?(remoteID) == true {
+            return true
+        }
+        return channel == .pairing
+            && pairingOnlyConnections.contains(remoteID)
+            && pairingAdmissionIsOpen
+    }
+
     private func refreshDiagnostics() {
-        guard let connection = activeConnection else {
+        let connection = pairingRemoteID.flatMap { connections[$0] }
+            ?? activeConnection
+        guard let connection else {
             paths = []
             remoteEndpointID = nil
             return

@@ -103,6 +103,9 @@ final class AppEnvironment: ObservableObject {
         haptics = Haptics.shared
         fabric = IrohFabricPeer()
         browserEndpoint = BrowserEndpointService()
+        fabric.isTrustedPeerEndpoint = { [weak self] endpointId in
+            self?.isTrustedFabricEndpoint(endpointId) == true
+        }
     }
 
     func bootstrap() {

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
@@ -18,6 +19,7 @@ type DaemonConnector = Arc<dyn Fn() -> io::Result<UnixStream> + Send + Sync>;
 
 pub struct FabricBridge {
     connect: DaemonConnector,
+    trusted_peers: HashMap<String, String>,
 }
 
 impl std::fmt::Debug for FabricBridge {
@@ -27,9 +29,13 @@ impl std::fmt::Debug for FabricBridge {
 }
 
 impl FabricBridge {
-    pub fn new(connect: impl Fn() -> io::Result<UnixStream> + Send + Sync + 'static) -> Self {
+    pub fn new(
+        connect: impl Fn() -> io::Result<UnixStream> + Send + Sync + 'static,
+        trusted_peers: impl IntoIterator<Item = (String, String)>,
+    ) -> Self {
         Self {
             connect: Arc::new(connect),
+            trusted_peers: trusted_peers.into_iter().collect(),
         }
     }
 
@@ -42,6 +48,12 @@ impl FabricBridge {
 
 impl ProtocolHandler for FabricBridge {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        let endpoint_id = connection.remote_id().to_string();
+        let Some(device_id) = self.trusted_peers.get(&endpoint_id) else {
+            connection.close(0u32.into(), b"untrusted endpoint");
+            return Ok(());
+        };
+
         let std_stream = match (self.connect)() {
             Ok(stream) => stream,
             Err(error) => {
@@ -53,13 +65,17 @@ impl ProtocolHandler for FabricBridge {
             eprintln!("airdeskd-fabric: daemon socket setup failed: {error}");
             return Ok(());
         }
-        let daemon = match tokio::net::UnixStream::from_std(std_stream) {
+        let mut daemon = match tokio::net::UnixStream::from_std(std_stream) {
             Ok(stream) => stream,
             Err(error) => {
                 eprintln!("airdeskd-fabric: daemon socket registration failed: {error}");
                 return Ok(());
             }
         };
+        if let Err(error) = write_peer_identity(&mut daemon, &endpoint_id, device_id).await {
+            eprintln!("airdeskd-fabric: daemon peer identity handoff failed: {error}");
+            return Ok(());
+        }
         let (mut daemon_read, mut daemon_write) = daemon.into_split();
 
         let to_daemon_connection = connection.clone();
@@ -108,6 +124,32 @@ impl ProtocolHandler for FabricBridge {
         closed_connection.closed().await;
         Ok(())
     }
+}
+
+async fn write_peer_identity(
+    daemon: &mut tokio::net::UnixStream,
+    endpoint_id: &str,
+    device_id: &str,
+) -> io::Result<()> {
+    for identity in [endpoint_id, device_id] {
+        if identity.is_empty()
+            || identity.len() > 128
+            || identity.chars().any(char::is_control)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "peer identity length or content is invalid",
+            ));
+        }
+    }
+    daemon.write_all(b"ADPEER01").await?;
+    for identity in [endpoint_id, device_id] {
+        daemon
+            .write_all(&(identity.len() as u16).to_be_bytes())
+            .await?;
+        daemon.write_all(identity.as_bytes()).await?;
+    }
+    daemon.flush().await
 }
 
 async fn route_to_daemon(
