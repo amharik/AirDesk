@@ -107,7 +107,7 @@ fn parse_args() -> Result<Options, String> {
             "--help" | "-h" => {
                 println!(
                     "airdeskd (--socket PATH | --stdio) [--shell PATH] [--cols N] [--rows N]\n\
-                     \x20        [--lease-file PATH] [--max-replay-bytes N] [--max-clients N] [-- ARGS...]"
+                     \x20        [--lease-file PATH (lease-v2)] [--max-replay-bytes N] [--max-clients N] [-- ARGS...]"
                 );
                 process::exit(0);
             }

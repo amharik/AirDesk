@@ -65,9 +65,11 @@ impl Daemon {
         self.leases.lock().unwrap().revoke(lease_id, reason)
     }
 
+    /// Caller identity must come from authenticated transport metadata, never the frame.
     pub fn handle(
         &self,
         frame: TerminalFrame,
+        caller_device_id: Option<&str>,
         sink: SyncSender<TerminalFrame>,
     ) -> Result<(), TerminalError> {
         let client_id = frame
@@ -78,17 +80,17 @@ impl Daemon {
             .to_string();
         match frame.frame_type {
             TerminalFrameType::Attach => {
-                self.authorize(&frame, "attach")?;
+                self.authorize(&frame, "attach", caller_device_id)?;
                 let session = self.session(&frame.session_id)?;
                 session.attach(&client_id, sink, frame.replay_from_sequence)
             }
             TerminalFrameType::Resize => {
-                self.authorize(&frame, "resize")?;
+                self.authorize(&frame, "resize", caller_device_id)?;
                 self.session(&frame.session_id)?
                     .resize(&client_id, frame.columns, frame.rows)
             }
             TerminalFrameType::Detach => {
-                self.authorize(&frame, "detach")?;
+                self.authorize(&frame, "detach", caller_device_id)?;
                 self.sessions
                     .lock()
                     .unwrap()
@@ -98,7 +100,7 @@ impl Daemon {
                 Ok(())
             }
             TerminalFrameType::Data => {
-                self.authorize(&frame, "write")?;
+                self.authorize(&frame, "write", caller_device_id)?;
                 self.session(&frame.session_id)?
                     .write(&client_id, &frame.data)
             }
@@ -121,12 +123,23 @@ impl Daemon {
         }
     }
 
-    fn authorize(&self, frame: &TerminalFrame, operation: &str) -> Result<(), TerminalError> {
+    fn authorize(
+        &self,
+        frame: &TerminalFrame,
+        operation: &str,
+        caller_device_id: Option<&str>,
+    ) -> Result<(), TerminalError> {
         let now = (self.now)();
         self.leases
             .lock()
             .unwrap()
-            .authorize(frame.lease_id.as_deref(), operation, &frame.session_id, now)
+            .authorize(
+                frame.lease_id.as_deref(),
+                operation,
+                &frame.session_id,
+                caller_device_id,
+                now,
+            )
             .map(|_| ())
             .map_err(TerminalError::Lease)
     }

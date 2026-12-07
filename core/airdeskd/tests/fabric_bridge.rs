@@ -65,7 +65,7 @@ impl airdeskd::PtyHandle for FakeHandle {
 
 fn start_daemon(spawner: FakeSpawner, path: &std::path::Path, stop: Arc<AtomicBool>) {
     let now: Clock = Arc::new(|| 1_000);
-    let mut daemon = Daemon::new(
+    let daemon = Daemon::new(
         DaemonConfig::new(PtyConfig::shell("/bin/sh", Vec::new(), 80, 24)),
         Arc::new(spawner),
         Default::default(),
@@ -77,6 +77,7 @@ fn start_daemon(spawner: FakeSpawner, path: &std::path::Path, stop: Arc<AtomicBo
         "application",
         "requester",
         "s1",
+        2_000,
         ["attach", "write", "resize", "detach"],
     )
     .unwrap();
@@ -136,7 +137,7 @@ async fn receive_frame(connection: &iroh::endpoint::Connection) -> TerminalFrame
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn fabric_bridge_relays_terminal_frames_between_iroh_and_unix_socket() {
+async fn fabric_bridge_denies_requests_without_authenticated_peer_identity() {
     let spawner = FakeSpawner::default();
     let state = spawner.0.clone();
     let socket_path = std::env::temp_dir().join(format!(
@@ -161,26 +162,15 @@ async fn fabric_bridge_relays_terminal_frames_between_iroh_and_unix_socket() {
 
     let attach = TerminalFrame::attach("s1", "client-iroh", "lease-1", 0);
     send_wire(&connection, &attach.encode().unwrap()).await;
-    let attached = receive_frame(&connection).await;
-    assert_eq!(attached.frame_type, TerminalFrameType::Attached);
-    assert_eq!(attached.session_id, "s1");
-
-    let mut data_request = TerminalFrame::data("s1", "client-iroh", 0, b"ping".to_vec());
-    data_request.lease_id = Some("lease-1".to_string());
-    send_wire(&connection, &data_request.encode().unwrap()).await;
-    for _ in 0..50 {
-        if String::from_utf8_lossy(&state.written.lock().unwrap()).contains("ping") {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(String::from_utf8_lossy(&state.written.lock().unwrap()).contains("ping"));
-
-    state.emit(b"pong");
-    let data = receive_frame(&connection).await;
-    assert_eq!(data.frame_type, TerminalFrameType::Data);
-    assert_eq!(data.data, b"pong".to_vec());
-    assert_eq!(data.sequence, 1);
+    let response = receive_frame(&connection).await;
+    assert_eq!(response.frame_type, TerminalFrameType::Error);
+    assert!(response
+        .message
+        .as_deref()
+        .unwrap_or_default()
+        .contains("caller identity is required"));
+    assert!(state.written.lock().unwrap().is_empty());
+    assert_eq!(state.spawns.load(Ordering::SeqCst), 0);
 
     connection.close(0u32.into(), b"test-done");
     client_endpoint.close().await;

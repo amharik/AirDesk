@@ -79,4 +79,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.98.1"
-      - run: cargo test --manifest-path core/airdeskd/Cargo.toml --locked
+          components: rustfmt, clippy
+      - name: Format daemon
+        run: cargo fmt --manifest-path core/airdeskd/Cargo.toml --all -- --check
+      - name: Clippy daemon
+        run: cargo clippy --manifest-path core/airdeskd/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Test daemon
+        run: cargo test --manifest-path core/airdeskd/Cargo.toml --locked

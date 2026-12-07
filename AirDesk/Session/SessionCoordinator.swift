@@ -735,14 +735,12 @@ final class SessionCoordinator: ObservableObject {
     }
 
     func sendKey(_ key: String, code: String? = nil, eventModifiers: Set<InputModifier>? = nil) {
-        print("[AirDeskDebug] sendKey \(key) canUse=\(canUseDesktopControls)")
         guard canUseDesktopControls else { return }
         dispatcher.tapKey(key, code: code, modifiers: eventModifiers ?? modifiers)
         if settings.hapticsEnabled { Haptics.shared.tap() }
     }
 
     func sendText(_ text: String, eventModifiers: Set<InputModifier>? = nil) {
-        print("[AirDeskDebug] sendText \(text.debugDescription) canUse=\(canUseDesktopControls)")
         guard canUseDesktopControls, !text.isEmpty else { return }
         let activeModifiers = eventModifiers ?? modifiers
         if activeModifiers.isEmpty {
@@ -1606,21 +1604,20 @@ final class SessionCoordinator: ObservableObject {
             case "disconnect": disconnect()
             case "diagnostics": openDiagnosticsAction()
             case "keyboard":
-                print("[AirDeskDebug] bridge keyboard show")
                 previewKeyboardShowRequest += 1
             case "keyboardDismiss":
-                print("[AirDeskDebug] bridge keyboard dismiss")
                 previewKeyboardDismissRequest += 1
             default: break
             }
         case "log":
+            #if DEBUG
             let text = message.message ?? ""
             if ProcessInfo.processInfo.arguments.contains("-AirDeskUITestProbe") {
                 let combined = debugJSLog.isEmpty ? text : debugJSLog + " | " + text
                 debugJSLog = String(combined.suffix(4_000))
-            } else {
-                print("[AirDeskDebug] js: \(text)")
             }
+            #endif
+            break
         case "notice":
             if let text = message.message, !text.isEmpty {
                 setNotice(String(text.prefix(180)))

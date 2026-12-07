@@ -155,7 +155,6 @@ final class PhysicalInputRouter: ObservableObject {
                 self?.handleKey(keyCode, pressed: pressed, input: input)
             }
         }
-        print("[AirDeskDebug] keyboard connected")
         publishRoutingIfNeeded()
     }
 
@@ -164,7 +163,6 @@ final class PhysicalInputRouter: ObservableObject {
         keyboard = nil
         keyboardAvailable = false
         capsLock = false
-        print("[AirDeskDebug] keyboard disconnected")
         publishRoutingIfNeeded()
     }
 
@@ -213,7 +211,6 @@ final class PhysicalInputRouter: ObservableObject {
                 self.onCursor?(.scroll(dx: dx, dy: dy), self.effectiveViewport)
             }
         }
-        print("[AirDeskDebug] mouse connected")
         publishRoutingIfNeeded()
     }
 
@@ -227,7 +224,6 @@ final class PhysicalInputRouter: ObservableObject {
         mousePressed = false
         mouseDragged = false
         mouseTravel = 0
-        print("[AirDeskDebug] mouse disconnected")
         publishRoutingIfNeeded()
     }
 

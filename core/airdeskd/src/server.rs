@@ -61,15 +61,21 @@ where
     loop {
         match TerminalFrame::read_from(&mut reader) {
             Ok(frame) => {
-                if frame.client_id.is_some() {
-                    client_id = frame.client_id.clone();
-                }
-                if let Err(error) = daemon.handle(frame.clone(), sender.clone()) {
-                    let _ = sender.try_send(TerminalFrame::error(
-                        frame.session_id,
-                        frame.client_id,
-                        error.to_string(),
-                    ));
+                // Never derive caller identity from the frame's untrusted client_id.
+                // SEC-04 will supply the authenticated transport identity.
+                match daemon.handle(frame.clone(), None, sender.clone()) {
+                    Ok(()) => {
+                        if frame.client_id.is_some() {
+                            client_id = frame.client_id.clone();
+                        }
+                    }
+                    Err(error) => {
+                        let _ = sender.try_send(TerminalFrame::error(
+                            frame.session_id,
+                            frame.client_id,
+                            error.to_string(),
+                        ));
+                    }
                 }
             }
             Err(FrameError::Closed) => break,

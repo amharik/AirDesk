@@ -26,6 +26,7 @@ impl TerminalLease {
         application_id: impl Into<String>,
         requester_device_id: impl Into<String>,
         session_id: impl Into<String>,
+        expires_at_ms: u64,
         operations: impl IntoIterator<Item = impl Into<String>>,
     ) -> Result<Self, LeaseError> {
         let lease = Self {
@@ -36,7 +37,7 @@ impl TerminalLease {
             requester_device_id: requester_device_id.into(),
             session_id: session_id.into(),
             operations: operations.into_iter().map(Into::into).collect(),
-            expires_at_ms: 0,
+            expires_at_ms,
             revoked: false,
         };
         lease.validate()?;
@@ -55,8 +56,9 @@ impl TerminalLease {
             MAX_LEASE_BYTES,
             "requester device id",
         )?;
-        if self.session_id.len() > MAX_LEASE_BYTES {
-            return Err(LeaseError::Invalid("session id"));
+        validate_text(&self.session_id, MAX_LEASE_BYTES, "session id")?;
+        if self.expires_at_ms == 0 {
+            return Err(LeaseError::Invalid("expiry"));
         }
         if self.operations.is_empty() || self.operations.len() > MAX_OPERATIONS {
             return Err(LeaseError::Invalid("operations"));
@@ -71,19 +73,24 @@ impl TerminalLease {
         &self,
         operation: &str,
         session_id: &str,
+        caller_device_id: &str,
         now_ms: u64,
     ) -> Result<(), LeaseError> {
+        self.validate()?;
         if self.revoked {
             return Err(LeaseError::Revoked);
         }
-        if self.expires_at_ms != 0 && self.expires_at_ms <= now_ms {
+        if self.expires_at_ms <= now_ms {
             return Err(LeaseError::Expired);
         }
         if self.cap_uri != CAPABILITY_URI {
             return Err(LeaseError::Scope);
         }
-        if !self.session_id.is_empty() && self.session_id != session_id {
+        if self.session_id != session_id {
             return Err(LeaseError::Scope);
+        }
+        if self.requester_device_id != caller_device_id {
+            return Err(LeaseError::RequesterMismatch);
         }
         if !self.operations.contains(operation) {
             return Err(LeaseError::Operation(operation.to_string()));
@@ -116,11 +123,11 @@ impl LeaseRegistry {
     }
 
     pub fn revoke(&mut self, lease_id: &str, reason: &str) -> Result<(), LeaseError> {
-        let lease = self.leases.get_mut(lease_id).ok_or(LeaseError::Unknown)?;
-        lease.revoked = true;
         if reason.len() > 256 {
             return Err(LeaseError::Invalid("revocation reason"));
         }
+        let lease = self.leases.get_mut(lease_id).ok_or(LeaseError::Unknown)?;
+        lease.revoked = true;
         Ok(())
     }
 
@@ -133,21 +140,33 @@ impl LeaseRegistry {
         lease_id: Option<&str>,
         operation: &str,
         session_id: &str,
+        caller_device_id: Option<&str>,
         now_ms: u64,
     ) -> Result<&TerminalLease, LeaseError> {
         let lease_id = lease_id
             .filter(|value| !value.is_empty())
             .ok_or(LeaseError::Missing)?;
+        let caller_device_id = caller_device_id
+            .filter(|value| !value.is_empty())
+            .ok_or(LeaseError::Unauthenticated)?;
         let lease = self.leases.get(lease_id).ok_or(LeaseError::Unknown)?;
-        lease.authorize(operation, session_id, now_ms)?;
+        lease.authorize(operation, session_id, caller_device_id, now_ms)?;
         Ok(lease)
     }
 
     pub fn from_records(text: &str) -> Result<Self, LeaseError> {
         let mut registry = Self::new();
+        let mut version_seen = false;
         for (index, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if !version_seen {
+                if line != "lease-v2" {
+                    return Err(LeaseError::InvalidFormatVersion);
+                }
+                version_seen = true;
                 continue;
             }
             let mut fields = HashMap::new();
@@ -179,6 +198,7 @@ impl LeaseRegistry {
                 required("application")?,
                 required("requester")?,
                 required("session")?,
+                expires_at_ms,
                 operations,
             )?;
             lease.cap_uri = fields
@@ -186,9 +206,11 @@ impl LeaseRegistry {
                 .copied()
                 .unwrap_or(CAPABILITY_URI)
                 .to_string();
-            lease.expires_at_ms = expires_at_ms;
             lease.revoked = revoked;
             registry.grant(lease)?;
+        }
+        if !version_seen {
+            return Err(LeaseError::InvalidFormatVersion);
         }
         Ok(registry)
     }
@@ -198,11 +220,14 @@ impl LeaseRegistry {
 pub enum LeaseError {
     Missing,
     Unknown,
+    Unauthenticated,
+    RequesterMismatch,
     Revoked,
     Expired,
     Scope,
     Operation(String),
     Invalid(&'static str),
+    InvalidFormatVersion,
     Parse(usize),
 }
 
@@ -211,6 +236,12 @@ impl fmt::Display for LeaseError {
         match self {
             Self::Missing => write!(formatter, "LeaseDenied: a lease id is required"),
             Self::Unknown => write!(formatter, "LeaseDenied: the lease is not provisioned"),
+            Self::Unauthenticated => {
+                write!(formatter, "LeaseDenied: caller identity is required")
+            }
+            Self::RequesterMismatch => {
+                write!(formatter, "LeaseDenied: caller does not match the requester")
+            }
             Self::Revoked => write!(formatter, "LeaseRevoked: the lease was revoked"),
             Self::Expired => write!(formatter, "LeaseExpired: the lease expired"),
             Self::Scope => write!(formatter, "LeaseDenied: the lease scope does not match"),
@@ -219,6 +250,9 @@ impl fmt::Display for LeaseError {
                 "LeaseDenied: operation {operation} is not leased"
             ),
             Self::Invalid(field) => write!(formatter, "InvalidLease: {field}"),
+            Self::InvalidFormatVersion => {
+                write!(formatter, "InvalidLease: expected lease-v2 format")
+            }
             Self::Parse(line) => write!(formatter, "InvalidLease: parse error on line {line}"),
         }
     }

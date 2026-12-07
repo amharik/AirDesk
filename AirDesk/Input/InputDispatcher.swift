@@ -277,29 +277,12 @@ final class InputDispatcher {
     }
 
     private func send(_ event: InputEvent) {
-        guard let transport else {
-            print("[AirDeskDebug] dispatch drop \(event.type) no transport")
-            return
-        }
-        guard transport.isAvailable else {
-            print("[AirDeskDebug] dispatch drop \(event.type) transport unavailable")
-            return
-        }
+        guard let transport, transport.isAvailable else { return }
         var event = event
         event.generation = generation
-        guard let validated = try? event.validated() else {
-            print("[AirDeskDebug] dispatch drop \(event.type) invalid")
-            return
-        }
-        guard validateOutgoing?(validated) ?? true else {
-            print("[AirDeskDebug] dispatch drop \(event.type) rejected")
-            return
-        }
-        guard let channel = try? InputChannelRouter.route(validated) else {
-            print("[AirDeskDebug] dispatch drop \(event.type) no channel")
-            return
-        }
-        print("[AirDeskDebug] dispatch \(validated.type) channel=\(channel.rawValue)")
+        guard let validated = try? event.validated() else { return }
+        guard validateOutgoing?(validated) ?? true else { return }
+        guard let channel = try? InputChannelRouter.route(validated) else { return }
         transport.send(validated, on: channel)
         onEventSent?(validated)
     }

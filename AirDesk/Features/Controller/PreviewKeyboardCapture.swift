@@ -39,19 +39,16 @@ struct PreviewKeyboardCapture: UIViewRepresentable {
         DispatchQueue.main.async {
             guard isActive else {
                 if uiView.isFirstResponder {
-                    print("[AirDeskDebug] keyboard field resign")
                     uiView.resignFirstResponder()
                 }
                 return
             }
 
             if focusChanged || !uiView.isFirstResponder {
-                print("[AirDeskDebug] keyboard field focus changed=\(focusChanged)")
                 if uiView.isFirstResponder {
                     uiView.resignFirstResponder()
                 }
-                let focused = uiView.becomeFirstResponder()
-                print("[AirDeskDebug] keyboard field becomeFirstResponder=\(focused)")
+                _ = uiView.becomeFirstResponder()
             }
         }
     }
@@ -69,7 +66,6 @@ struct PreviewKeyboardCapture: UIViewRepresentable {
             shouldChangeCharactersIn range: NSRange,
             replacementString string: String
         ) -> Bool {
-            print("[AirDeskDebug] keyboard input \(string.debugDescription)")
             if string.isEmpty {
                 parent.onBackspace()
             } else {
@@ -79,7 +75,6 @@ struct PreviewKeyboardCapture: UIViewRepresentable {
         }
 
         func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-            print("[AirDeskDebug] keyboard return")
             parent.onReturn()
             return false
         }

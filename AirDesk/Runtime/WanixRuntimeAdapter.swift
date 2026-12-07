@@ -61,7 +61,6 @@ final class WanixRuntimeAdapter: DesktopRuntime {
     }
 
     func dispatch(_ event: RuntimeInputEvent) {
-        print("[AirDeskDebug] adapter dispatch \(event.type) state=\(state) surface=\(surface != nil)")
         guard state.allowsInput || state == .recovering else { return }
         surface?.send(event)
     }

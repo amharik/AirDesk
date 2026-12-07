@@ -1,6 +1,6 @@
 # Architecture remediation plan
 
-Status: proposed
+Status: in progress — SEC-01 and HYG-03 implemented; SEC-02 has strict lease validation and caller checks, while production transport identity remains denied pending SEC-04.
 Source review: `/scratchpad/airdesk-architecture-review.md` (snapshot read on this branch)
 Tracker: this plan adds the `M-R` section to `milestones.md`. Decisions go to `docs/ADR.md`.
 
@@ -28,17 +28,16 @@ Scope note: the review covered the iOS app, `core/airdeskd` and the CI workflows
 | Deps on it | nothing |
 
 **Change**
-- Add `AirDesk/Diagnostics/Log.swift`: a thin `Log` facade with `subsystem`/`category` per file boundary, `privacy: .private` by default for payloads, and no payload logging for input events.
-- Replace every `print("[AirDeskDebug] …")` in shipped paths: `Session/SessionCoordinator.swift:738, 745, 1609, 1612, 1622`, `Features/Controller/PreviewKeyboardCapture.swift:42, 49, 54, 72, 82`, `Input/InputDispatcher.swift:281-302`, `Input/SessionInputTransport.swift:40, 43`, `Input/PhysicalInputRouter.swift:158-230`, `Web/RuntimeBridge.swift:44-66`, `Runtime/WanixRuntimeAdapter.swift:64`.
+- Remove debug `print()` calls from shipped `AirDesk/**` Swift sources rather than replacing payload traces with a new logging facade; preserve existing transport-failure callbacks and OSLog error reporting.
+- Typed input is never logged at any level: `sendKey`, `sendText` and `KeyboardCapture` do not log payloads or counts.
 - Keep the `-AirDeskUITestProbe` capture path in `handleBridgeMessage`, but gate it with `#if DEBUG`.
-- Typed input is never logged at any level: `sendKey`, `sendText` and `KeyboardCapture` log only a count.
 
 **Tests / checks**
-- New `AirDeskTests/LoggingPrivacyTests.swift`: the `Log` facade redacts payloads by default.
-- A CI grep gate (in `scripts/check-core.sh` or a new `scripts/check-logging.sh`) fails on `print(` in `AirDesk/**` outside `#if DEBUG`.
+- `scripts/check-logging.sh` fails on any `print(` in `AirDesk/**/*.swift`; the iOS workflow runs it for unit and UI-test jobs.
+- Preserve the preview typing UI-test flow as the behavior regression check; the source gate prevents reintroducing device-log payloads.
 
 **Acceptance**
-- No `print` of user payload in `AirDesk/**` outside `#if DEBUG`; the grep gate runs in `ios.yml`.
+- No `print()` calls remain in shipped `AirDesk/**/*.swift`; the grep gate runs in `ios.yml`.
 - Typing into the preview keyboard produces no character in the device log.
 
 **Risk:** low. The UI test probe path already keys off arguments; confirm `PreviewTypingTests` and `InputDiagnosticsTests` still pass.
@@ -55,10 +54,10 @@ Scope note: the review covered the iOS app, `core/airdeskd` and the CI workflows
 - `TerminalLease::new` takes `expires_at_ms` and `session_id` as required inputs, not defaults.
 - `authorize` rejects `expires_at_ms == 0` with `LeaseError::Invalid("expiry")`. There is no "never expires" sentinel.
 - `session_id` must be non-empty. If wildcard scope is ever needed, add an explicit `SessionScope::Any` field instead of accepting an empty string.
-- `authorize` takes the caller identity and compares it with `requester_device_id`, plus the existing session scope check.
-- `LeaseRegistry::from_records` rejects `expires_at=0` and a missing `expires_at`; update the format docs in the usage string in `main.rs`.
+- `authorize` takes the caller identity and compares it with `requester_device_id`, plus the existing session scope check. Missing/empty identity is denied.
+- `LeaseRegistry::from_records` rejects `expires_at=0` and a missing `expires_at`; require a `lease-v2` header, document it in `main.rs`, and keep a protocol fixture.
 - `LeaseRegistry::revoke` validates the reason length before mutating `revoked`.
-- `Daemon::handle` passes the connection's peer identity into `authorize` (see SEC-04 for where it comes from).
+- `Daemon::handle` requires caller identity; until SEC-04 supplies the authenticated transport peer, Unix/stdio handling passes no identity and denies every operation (no use of the frame's untrusted `client_id`).
 
 **Tests** in `core/airdeskd/tests/daemon.rs`:
 - grant with `expires_at_ms = 0` fails;
@@ -370,9 +369,9 @@ Each item here is a refactor with no behaviour change. Land it behind the existi
 
 Total: roughly 25-30 engineering days across two to three engineers, parallelisable as marked.
 
-## First slice (recommended next change)
+## First slice (implemented; transport identity continues in SEC-04)
 
-Land SEC-01 and SEC-02 in one change, with HYG-03 as the CI guard. That closes the only leaking user data and the only fail-open authorization defaults in code that ships today, in about two days, without needing a decision.
+SEC-01 and the HYG-03 daemon gates are implemented. SEC-02's lease validation, versioning, and caller comparison are in place; transport identity remains closed by default until SEC-04 completes the authenticated peer handoff. No user decision was needed for this slice.
 
 ## What this plan does not do
 

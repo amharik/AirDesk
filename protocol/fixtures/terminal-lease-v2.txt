@@ -1,0 +1,2 @@
+lease-v2
+id=lease-1 workspace=workspace-1 application=terminal requester=device-1 session=session-1 operations=attach,write,resize,detach expires_at=2000

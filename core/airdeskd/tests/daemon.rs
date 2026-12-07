@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use airdeskd::{
     handle_connection, Clock, Daemon, DaemonConfig, PtyConfig, PtyHandle, PtySpawner, ReplayBuffer,
-    SpawnedPty, TerminalFrame, TerminalFrameType, TerminalLease, UnixPtySpawner,
+    LeaseError, LeaseRegistry, SpawnedPty, TerminalFrame, TerminalFrameType, TerminalLease,
+    UnixPtySpawner,
 };
 use std::io::Write;
 use std::os::unix::net::UnixStream;
@@ -68,6 +69,7 @@ fn lease() -> TerminalLease {
         "application",
         "requester",
         "s1",
+        2_000,
         ["attach", "write", "resize", "detach"],
     )
     .unwrap()
@@ -90,6 +92,7 @@ fn attach(daemon: &Daemon, client: &str, after: u64) -> Receiver<TerminalFrame> 
     daemon
         .handle(
             TerminalFrame::attach("s1", client, "lease-1", after),
+            Some("requester"),
             sender,
         )
         .unwrap();
@@ -176,6 +179,7 @@ fn reconnect_replays_only_chunks_after_the_acknowledged_sequence() {
     daemon
         .handle(
             TerminalFrame::request(TerminalFrameType::Detach, "s1", "client", "lease-1"),
+            Some("requester"),
             sync_channel(1).0,
         )
         .unwrap();
@@ -198,7 +202,11 @@ fn leases_are_required_and_can_be_revoked_or_expired() {
 
     let (sender, _receiver) = sync_channel(8);
     let error = daemon
-        .handle(TerminalFrame::attach("s1", "client", "missing", 0), sender)
+        .handle(
+            TerminalFrame::attach("s1", "client", "missing", 0),
+            Some("requester"),
+            sender,
+        )
         .unwrap_err();
     assert!(error.to_string().contains("LeaseDenied"));
 
@@ -207,6 +215,7 @@ fn leases_are_required_and_can_be_revoked_or_expired() {
     daemon
         .handle(
             TerminalFrame::request(TerminalFrameType::Data, "s1", "client", "lease-1"),
+            Some("requester"),
             sync_channel(8).0,
         )
         .unwrap();
@@ -216,25 +225,30 @@ fn leases_are_required_and_can_be_revoked_or_expired() {
     let error = daemon
         .handle(
             TerminalFrame::request(TerminalFrameType::Data, "s1", "other", "lease-1"),
+            Some("requester"),
             sender,
         )
         .unwrap_err();
     assert!(error.to_string().contains("LeaseRevoked"));
 
-    let mut expiring = TerminalLease::new(
+    let expiring = TerminalLease::new(
         "expired",
         "workspace",
         "application",
         "requester",
         "s1",
+        999,
         ["attach"],
     )
     .unwrap();
-    expiring.expires_at_ms = 999;
     daemon.grant_lease(expiring).unwrap();
     let (sender, _receiver) = sync_channel(8);
     let error = daemon
-        .handle(TerminalFrame::attach("s1", "late", "expired", 0), sender)
+        .handle(
+            TerminalFrame::attach("s1", "late", "expired", 0),
+            Some("requester"),
+            sender,
+        )
         .unwrap_err();
     assert!(error.to_string().contains("LeaseExpired"));
 }
@@ -248,6 +262,7 @@ fn writes_and_resizes_require_an_attached_client() {
     let error = daemon
         .handle(
             TerminalFrame::request(TerminalFrameType::Data, "s1", "client", "lease-1"),
+            Some("requester"),
             sender,
         )
         .unwrap_err();
@@ -258,18 +273,20 @@ fn writes_and_resizes_require_an_attached_client() {
 
     let mut write = TerminalFrame::request(TerminalFrameType::Data, "s1", "client", "lease-1");
     write.data = b"ls\r".to_vec();
-    daemon.handle(write, sync_channel(8).0).unwrap();
+    daemon.handle(write, Some("requester"), sync_channel(8).0).unwrap();
     assert_eq!(&*fake.0.written.lock().unwrap(), b"ls\r");
 
     let mut resize = TerminalFrame::request(TerminalFrameType::Resize, "s1", "client", "lease-1");
     resize.columns = 120;
     resize.rows = 40;
-    daemon.handle(resize, sync_channel(8).0).unwrap();
+    daemon
+        .handle(resize, Some("requester"), sync_channel(8).0)
+        .unwrap();
     assert_eq!(&*fake.0.resized.lock().unwrap(), &[(120, 40)]);
 }
 
 #[test]
-fn socket_connection_carries_adfp_frames() {
+fn socket_connection_without_authenticated_peer_is_denied() {
     let fake = FakeSpawner::default();
     let daemon = daemon(Arc::new(fake.clone()));
     let (server, mut client) = UnixStream::pair().unwrap();
@@ -281,17 +298,88 @@ fn socket_connection_carries_adfp_frames() {
     TerminalFrame::attach("s1", "socket-client", "lease-1", 0)
         .write_to(&mut client)
         .unwrap();
-    let attached = TerminalFrame::read_from(&mut client).unwrap();
-    assert_eq!(attached.frame_type, TerminalFrameType::Attached);
-    assert_eq!(attached.client_id.as_deref(), Some("socket-client"));
-
-    fake.0.emit(b"socket");
-    let data = TerminalFrame::read_from(&mut client).unwrap();
-    assert_eq!(data.data, b"socket");
+    let response = TerminalFrame::read_from(&mut client).unwrap();
+    assert_eq!(response.frame_type, TerminalFrameType::Error);
+    assert!(response
+        .message
+        .as_deref()
+        .unwrap_or_default()
+        .contains("caller identity is required"));
+    assert_eq!(fake.0.spawns.load(Ordering::SeqCst), 0);
 
     client.flush().unwrap();
     drop(client);
     handle.join().unwrap().unwrap();
+}
+
+#[test]
+fn lease_constructor_and_authorization_fail_closed() {
+    assert!(matches!(
+        TerminalLease::new("l", "w", "a", "requester", "s", 0, ["attach"]),
+        Err(LeaseError::Invalid("expiry"))
+    ));
+    assert!(matches!(
+        TerminalLease::new("l", "w", "a", "requester", "", 2_000, ["attach"]),
+        Err(LeaseError::Invalid("session id"))
+    ));
+    let mut invalid = lease();
+    invalid.expires_at_ms = 0;
+    let mut registry = LeaseRegistry::new();
+    assert!(matches!(
+        registry.grant(invalid),
+        Err(LeaseError::Invalid("expiry"))
+    ));
+
+    let fake = FakeSpawner::default();
+    let daemon = daemon(Arc::new(fake.clone()));
+    for (caller, expected_error) in [
+        (None, "caller identity is required"),
+        (Some(""), "caller identity is required"),
+        (Some("other"), "caller does not match the requester"),
+    ] {
+        let (sender, _receiver) = sync_channel(8);
+        let error = daemon
+            .handle(
+                TerminalFrame::attach("s1", "client", "lease-1", 0),
+                caller,
+                sender,
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains(expected_error));
+    }
+    assert_eq!(fake.0.spawns.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn invalid_revoke_reason_does_not_revoke_lease() {
+    let mut registry = LeaseRegistry::new();
+    registry.grant(lease()).unwrap();
+
+    assert!(matches!(
+        registry.revoke("lease-1", &"x".repeat(257)),
+        Err(LeaseError::Invalid("revocation reason"))
+    ));
+    assert!(registry
+        .authorize(Some("lease-1"), "attach", "s1", Some("requester"), 1_000)
+        .is_ok());
+}
+
+#[test]
+fn lease_file_requires_v2_and_expiry() {
+    let fixture = include_str!("../../../protocol/fixtures/terminal-lease-v2.txt");
+    assert!(LeaseRegistry::from_records(fixture).is_ok());
+    let unversioned =
+        "id=l workspace=w application=a requester=r session=s operations=attach expires_at=2000";
+    assert!(matches!(
+        LeaseRegistry::from_records(unversioned),
+        Err(LeaseError::InvalidFormatVersion)
+    ));
+    let missing_expiry =
+        "lease-v2\nid=l workspace=w application=a requester=r session=s operations=attach";
+    assert!(matches!(
+        LeaseRegistry::from_records(missing_expiry),
+        Err(LeaseError::Parse(2))
+    ));
 }
 
 #[test]
