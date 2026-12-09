@@ -43,6 +43,7 @@ final class MacPairingFabricPeer: ObservableObject, AdPairLivePeer {
 
     var onPairingMessage: ((Data) -> Void)?
     var onInputMessage: ((String, IrohFabricMessage) -> Void)?
+    var onTerminalGrantMessage: ((String, Data) -> Void)?
 
     private let identitySeed: Data?
     private var transport: IrohFabricTransport?
@@ -192,6 +193,21 @@ final class MacPairingFabricPeer: ObservableObject, AdPairLivePeer {
         return true
     }
 
+    func sendTerminalGrant(_ payload: Data, to endpointID: String) -> Bool {
+        guard !payload.isEmpty,
+              payload.count <= IrohFabricFrame.maximumReliablePayload,
+              let connection = connections[endpointID] else { return false }
+        Task { @MainActor [weak self] in
+            guard let self, self.connections[endpointID] === connection else { return }
+            do {
+                try await connection.send(payload, channel: .terminalGrant)
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+        return true
+    }
+
     private func adopt(_ connection: IrohFabricConnection) {
         let remoteID = connection.remoteEndpointID
         connections[remoteID] = connection
@@ -211,6 +227,8 @@ final class MacPairingFabricPeer: ObservableObject, AdPairLivePeer {
                     self.pairingRemoteID = remoteID
                     self.remoteEndpointID = remoteID
                     self.onPairingMessage?(payload)
+                case .reliable(let channel, let payload) where channel == .terminalGrant:
+                    self.onTerminalGrantMessage?(remoteID, payload)
                 case .reliable(let channel, let payload) where channel == .inputEdges:
                     self.onInputMessage?(remoteID, .reliable(channel: channel, payload: payload))
                 case .movement(let payload):

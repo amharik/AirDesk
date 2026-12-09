@@ -333,9 +333,7 @@ fn configured_signed_grants_deny_invalid_or_unauthenticated_requests_before_pty_
     let resize = TerminalFrame::request(TerminalFrameType::Resize, "s1", "client", "cose1.AA");
 
     for frame in [attach.clone(), write.clone(), resize.clone()] {
-        let error = daemon
-            .handle(frame, None, sync_channel(8).0)
-            .unwrap_err();
+        let error = daemon.handle(frame, None, sync_channel(8).0).unwrap_err();
         assert!(error.to_string().contains("TerminalGrantDenied"));
     }
     for frame in [attach, write, resize] {

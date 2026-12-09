@@ -234,7 +234,10 @@ struct DiagnosticsView: View {
     private var developerResourcesSection: some View {
         Section {
             NavigationLink {
-                ImplementationHandoverView()
+                ImplementationHandoverView(
+                    resourceName: "implementation-handover",
+                    pageTitle: "Implementation handover"
+                )
             } label: {
                 Label {
                     VStack(alignment: .leading, spacing: 3) {
@@ -251,6 +254,28 @@ struct DiagnosticsView: View {
                 }
             }
             .accessibilityIdentifier("implementation-handover-link")
+
+            NavigationLink {
+                ImplementationHandoverView(
+                    resourceName: "sec-03-handover",
+                    pageTitle: "SEC-03 handover"
+                )
+            } label: {
+                Label {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("SEC-03 handover")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.86))
+                        Text("Terminal grants, trust revocation, CI, and open qualification gates")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(ADTheme.textTertiary)
+                    }
+                } icon: {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .foregroundStyle(ADTheme.accent)
+                }
+            }
+            .accessibilityIdentifier("sec-03-handover-link")
         } header: {
             sectionHeader("Developer resources")
         } footer: {

@@ -10,7 +10,10 @@ struct AirDeskMacApp: App {
     init() {
         let workspaceModel = MacWorkspaceModel()
         _workspaceModel = StateObject(wrappedValue: workspaceModel)
-        _pairingModel = StateObject(wrappedValue: MacPairingModel(runtime: workspaceModel.runtime))
+        _pairingModel = StateObject(wrappedValue: MacPairingModel(
+            runtime: workspaceModel.runtime,
+            workspaceIdProvider: { [weak workspaceModel] in workspaceModel?.workspace?.id }
+        ))
     }
 
     var body: some Scene {

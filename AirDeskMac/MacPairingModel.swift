@@ -17,6 +17,8 @@ final class MacPairingModel: ObservableObject {
     @Published private(set) var remoteControlDeviceID: String?
 
     private let identityStore: DeviceIdentityStore
+    private let workspaceIdProvider: () -> String?
+    private let terminalRouteProvider: () -> TerminalRouteDescriptor?
     private var terminalGrantIssuer: MacTerminalGrantIssuer?
     private weak var runtime: MacWanixRuntime?
     private var remoteInputController: MacRemoteInputController?
@@ -31,7 +33,9 @@ final class MacPairingModel: ObservableObject {
         registry: DeviceRegistry? = nil,
         peer: MacPairingFabricPeer? = nil,
         reconnectStore: TrustedPeerReconnectStore? = nil,
-        runtime: MacWanixRuntime? = nil
+        runtime: MacWanixRuntime? = nil,
+        workspaceIdProvider: @escaping () -> String? = { nil },
+        terminalRouteProvider: @escaping () -> TerminalRouteDescriptor? = { nil }
     ) {
         let identityStore = identityStore ?? DeviceIdentityStore(
             secretStore: KeychainDeviceIdentitySecretStore(
@@ -40,6 +44,8 @@ final class MacPairingModel: ObservableObject {
             )
         )
         self.identityStore = identityStore
+        self.workspaceIdProvider = workspaceIdProvider
+        self.terminalRouteProvider = terminalRouteProvider
         self.reconnectStore = reconnectStore ?? TrustedPeerReconnectStore(
             storage: KeychainTrustedPeerReconnectSecretStorage(
                 service: "com.airdesk.mac.fabric.trusted-peer"
@@ -75,6 +81,9 @@ final class MacPairingModel: ObservableObject {
                 peer.onInputMessage = { [weak remoteInputController] endpointID, message in
                     remoteInputController?.receive(endpointID: endpointID, message: message)
                 }
+            }
+            peer.onTerminalGrantMessage = { [weak self] endpointID, payload in
+                self?.handleTerminalGrantExchange(payload, from: endpointID)
             }
             deviceId = identity.deviceId
             pairedPeers = registry.peers
@@ -311,6 +320,64 @@ final class MacPairingModel: ObservableObject {
             operations: operations,
             validFor: validFor
         )
+    }
+
+    private func handleTerminalGrantExchange(_ payload: Data, from endpointID: String) {
+        guard let message = try? TerminalGrantExchangeMessage.decode(payload),
+              case .request(let request) = message else { return }
+
+        let reply: TerminalGrantExchangeMessage
+        do {
+            let allowedOperations: Set<String> = ["attach", "write", "resize", "detach"]
+            guard Set(request.operations) == allowedOperations,
+                  request.operations.count == allowedOperations.count,
+                  request.epochId > 0,
+                  request.sessionId.hasPrefix("term-") else {
+                throw MacTerminalGrantIssuerError.invalidClaim("request scope")
+            }
+            guard let workspaceId = workspaceIdProvider(),
+                  request.workspaceId == workspaceId,
+                  request.applicationId == MacWorkspaceModel.desktopApplicationId else {
+                throw MacTerminalGrantIssuerError.invalidClaim("workspace or application")
+            }
+            guard runtime?.state == .running else {
+                throw MacTerminalGrantIssuerError.peerDisconnected
+            }
+            guard let route = terminalRouteProvider() else {
+                throw TerminalGrantExchangeError.routeUnavailable
+            }
+            try route.validate()
+
+            let issuedAt = Date()
+            let grantToken = try issueTerminalGrant(
+                requesterEndpointID: endpointID,
+                workspaceId: workspaceId,
+                applicationId: request.applicationId,
+                sessionId: request.sessionId,
+                epochId: request.epochId,
+                operations: allowedOperations,
+                validFor: 90
+            )
+            let expiresAt = UInt64(max(0, issuedAt.timeIntervalSince1970 * 1_000)) + 85_000
+            reply = .grant(TerminalGrantResponse(
+                requestId: request.requestId,
+                grantToken: grantToken,
+                expiresAtEpochMilliseconds: expiresAt,
+                route: route
+            ))
+        } catch {
+            reply = .refusal(TerminalGrantRefusal(
+                requestId: request.requestId,
+                message: String(error.localizedDescription.prefix(256))
+            ))
+        }
+
+        guard registry?.peers.contains(where: {
+            $0.endpointId == endpointID && $0.trustState == .trusted
+        }) == true,
+        peer?.isConnected(to: endpointID) == true,
+        let response = try? reply.encode() else { return }
+        _ = peer?.sendTerminalGrant(response, to: endpointID)
     }
 
     func canGrantRemoteControl(_ record: PairedPeerRecord) -> Bool {

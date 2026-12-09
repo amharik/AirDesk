@@ -52,7 +52,7 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
       - name: Build shared core bindings
-        run: ./scripts/build-core-android.sh
+        run: bash ./scripts/build-core-android.sh
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
       - uses: gradle/actions/setup-gradle@v4

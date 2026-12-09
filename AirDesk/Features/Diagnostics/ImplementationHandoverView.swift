@@ -1,9 +1,12 @@
 import SwiftUI
 
 struct ImplementationHandoverView: View {
+    let resourceName: String
+    let pageTitle: String
+
     private var handover: AttributedString {
         guard let url = Bundle.main.url(
-            forResource: "implementation-handover",
+            forResource: resourceName,
             withExtension: "md"
         ),
         let markdown = try? String(contentsOf: url, encoding: .utf8),
@@ -24,7 +27,7 @@ struct ImplementationHandoverView: View {
                 .accessibilityIdentifier("implementation-handover-content")
         }
         .background(AirDeskBackground(intensity: 0.4))
-        .navigationTitle("Implementation handover")
+        .navigationTitle(pageTitle)
         .navigationBarTitleDisplayMode(.inline)
     }
 }

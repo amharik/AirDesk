@@ -162,6 +162,7 @@ final class SessionCoordinator: ObservableObject {
     private var fabricTerminal: CapabilityScopedTerminal?
     private var fabricTerminalDriver: FabricTerminalDriver?
     private var fabricTerminalActive = false
+    private var fabricControllerEndpointID: String?
     private let inputLease = InputLeaseManager()
     private var osc133Parser = OSC133Parser()
     private var localInputValidationEnabled = false
@@ -542,6 +543,7 @@ final class SessionCoordinator: ObservableObject {
         inputTransport.route = .endpoint
         inputTransport.forwardsToFabric = false
         fabricControllerID = nil
+        fabricControllerEndpointID = nil
         fabricControllerHasLease = false
         isDemoConnection = false
         isPreviewPresented = false
@@ -573,6 +575,7 @@ final class SessionCoordinator: ObservableObject {
         inputTransport.route = .endpoint
         inputTransport.forwardsToFabric = false
         fabricControllerID = nil
+        fabricControllerEndpointID = nil
         fabricControllerHasLease = false
         isDemoConnection = false
         isPreviewPresented = false
@@ -815,6 +818,7 @@ final class SessionCoordinator: ObservableObject {
     func fabricPeerDidConnect(_ remoteEndpointID: String) {
         guard phase == .ready else { return }
         let controllerId = Self.fabricControllerID(for: remoteEndpointID)
+        fabricControllerEndpointID = remoteEndpointID
         fabricControllerHasLease = false
         if fabricControllerID != controllerId {
             if let previous = fabricControllerID {
@@ -837,6 +841,7 @@ final class SessionCoordinator: ObservableObject {
         let heldLease = fabricControllerHasLease
         inputLease.detach(controllerId: controllerId)
         fabricControllerID = nil
+        fabricControllerEndpointID = nil
         fabricControllerHasLease = false
         if heldLease {
             try? inputLease.requestLease(
@@ -1421,6 +1426,10 @@ final class SessionCoordinator: ObservableObject {
             sendRemoteTerminalExit("Remote terminal is disabled in Settings.")
             return
         }
+        if profile.transport == .airdeskd {
+            startFabricRemoteTerminal()
+            return
+        }
         guard profile.transport == .ssh else {
             sendRemoteTerminalExit(CapabilityTerminalError.providerGrantUnavailable.localizedDescription)
             return
@@ -1430,11 +1439,6 @@ final class SessionCoordinator: ObservableObject {
             sendRemoteTerminalExit(
                 "Remote terminal requires an explicit capability lease. Open Settings → Remote Terminal to authorize this session."
             )
-            return
-        }
-
-        if profile.transport == .airdeskd {
-            startFabricRemoteTerminal(leaseId: leaseId)
             return
         }
 
@@ -1482,52 +1486,105 @@ final class SessionCoordinator: ObservableObject {
         }
     }
 
-    private func startFabricRemoteTerminal(leaseId: String) {
-        guard let fabricTerminal, let driver = fabricTerminalDriver else {
+    private func startFabricRemoteTerminal() {
+        guard let fabricTerminal,
+              let driver = fabricTerminalDriver,
+              let terminalFabricTransport,
+              let fabric,
+              let endpointID = fabricControllerEndpointID else {
             sendRemoteTerminalExit(
-                "The paired host terminal needs the Iroh fabric transport. Enable the Iroh fabric in Settings."
+                "Connect to a trusted paired host with the Iroh fabric enabled before opening its terminal."
             )
             return
         }
-        guard fabric?.isConnected == true else {
-            sendRemoteTerminalExit(
-                "Connect to the paired host over Iroh before resuming its terminal."
-            )
+        guard fabric.isConnected else {
+            sendRemoteTerminalExit("The paired host connection is unavailable.")
             return
         }
-        fabricTerminalActive = true
-        driver.descriptor = FabricTerminalDescriptor(
-            sessionId: Self.fabricTerminalSessionId(clientId: localDeviceIdentifier),
-            clientId: localDeviceIdentifier,
-            leaseId: leaseId
-        )
-        let context = CapabilityTerminalContext(
-            workspaceId: workspace.id,
-            applicationId: settings.runtimeChoice.rawValue,
-            requesterDeviceId: localDeviceIdentifier,
-            sessionId: sessionId,
-            leaseId: leaseId
-        )
-        remoteTerminalStatus = "Resuming the paired host terminal…"
+
+        let terminalSessionId = Self.fabricTerminalSessionId(clientId: localDeviceIdentifier)
+        let applicationId = TerminalGrantRequest.desktopApplicationId
+        let activeSessionId = sessionId
+        let activeGeneration = UInt64(max(sessionGeneration, 1))
+        let activeWorkspaceId = workspace.id
+        let makeRequest = {
+            TerminalGrantRequest(
+                workspaceId: activeWorkspaceId,
+                applicationId: applicationId,
+                sessionId: terminalSessionId,
+                epochId: activeGeneration
+            )
+        }
+        let request = makeRequest()
+        remoteTerminalStatus = "Requesting a signed terminal grant from the paired host…"
         Task { [weak self] in
             guard let self else { return }
             do {
+                let response = try await fabric.requestTerminalGrant(request, from: endpointID)
+                guard self.sessionId == activeSessionId,
+                      self.remoteTerminalRequested,
+                      self.phase == .ready else { return }
+                try terminalFabricTransport.configure(
+                    route: response.route,
+                    relayPolicy: self.settings.fabricRelayPolicy
+                )
+                if let previous = self.remoteTerminalLeaseId {
+                    self.terminalLeases.revoke(
+                        leaseId: previous,
+                        reason: "Superseded by a new provider terminal grant"
+                    )
+                }
+                let localLeaseId = "terminal-provider-" + UUID().uuidString.lowercased()
+                let localLease = CapabilityLease(
+                    leaseId: localLeaseId,
+                    capUri: CapabilityScopedTerminal.capabilityURI,
+                    workspaceId: self.workspace.id,
+                    applicationId: applicationId,
+                    requesterDeviceId: self.localDeviceIdentifier,
+                    sessionId: terminalSessionId,
+                    operations: Set(CapabilityTerminalOperation.allCases)
+                )
+                try self.terminalLeases.grant(localLease)
+                self.remoteTerminalLeaseId = localLeaseId
+                let expiry = Date(
+                    timeIntervalSince1970: Double(response.expiresAtEpochMilliseconds) / 1_000
+                )
+                driver.descriptor = FabricTerminalDescriptor(
+                    sessionId: terminalSessionId,
+                    clientId: self.localDeviceIdentifier,
+                    leaseId: response.grantToken,
+                    grantExpiresAt: expiry,
+                    route: response.route
+                )
+                driver.grantRefresher = { [weak self] in
+                    guard let self,
+                          let fabric = self.fabric,
+                          self.fabricControllerEndpointID == endpointID,
+                          fabric.isConnected else {
+                        throw TerminalGrantExchangeError.peerMismatch
+                    }
+                    return try await fabric.requestTerminalGrant(
+                        makeRequest(),
+                        from: endpointID
+                    )
+                }
+                let context = CapabilityTerminalContext(
+                    workspaceId: self.workspace.id,
+                    applicationId: applicationId,
+                    requesterDeviceId: self.localDeviceIdentifier,
+                    sessionId: terminalSessionId,
+                    leaseId: localLeaseId
+                )
+                self.fabricTerminalActive = true
+                self.remoteTerminalStatus = "Connecting to the paired host terminal…"
                 try await fabricTerminal.start(configuration: nil, context: context)
                 self.remoteTerminalReconnectAttempt = 0
             } catch is CancellationError {
                 return
-            } catch let error as CapabilityTerminalError {
+            } catch {
                 self.fabricTerminalActive = false
                 self.remoteTerminalStatus = "Authorization failed: \(error.localizedDescription)"
                 self.sendRemoteTerminalExit(error.localizedDescription)
-            } catch {
-                self.fabricTerminalActive = false
-                self.remoteTerminalStatus = "Failed: \(error.localizedDescription)"
-                if self.remoteTerminalRequested {
-                    self.scheduleRemoteTerminalReconnect(reason: error.localizedDescription)
-                } else {
-                    self.sendRemoteTerminalExit(error.localizedDescription)
-                }
             }
         }
     }

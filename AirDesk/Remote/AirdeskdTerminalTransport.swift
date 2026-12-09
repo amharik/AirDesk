@@ -4,6 +4,7 @@ import Network
 enum AirdeskdTransportError: Error, Equatable {
     case notConnected
     case cancelled
+    case alreadyConnected
 }
 
 final class ResumeOnceBox: @unchecked Sendable {

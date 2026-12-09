@@ -150,7 +150,7 @@ protocol TerminalFabricTransport: Sendable {
 actor PersistentTerminalSession {
     let sessionId: String
     let clientId: String
-    let leaseId: String
+    private(set) var leaseId: String
 
     private let transport: any TerminalFabricTransport
     private var replay = PersistentTerminalReplayState()
@@ -175,6 +175,11 @@ actor PersistentTerminalSession {
     var acknowledgedSequence: UInt64 { lastAcknowledgedSequence }
     var receivedSequence: UInt64 { lastReceivedSequence }
     var isAttached: Bool { attached }
+
+    func updateLeaseId(_ value: String) {
+        guard !value.isEmpty, value.utf8.count <= 16_384 else { return }
+        leaseId = value
+    }
     var hasReplayGap: Bool { firstGapSequence != nil }
     var activeCommand: TerminalCommandRecord? { timeline.activeRecord }
     var commandRecords: [TerminalCommandRecord] { timeline.allRecords }

@@ -41,6 +41,7 @@ final class IrohFabricPeer: ObservableObject {
     var onSyncEnvelope: ((Data) -> Void)?
     var onPairingMessage: ((Data) -> Void)?
     var onTerminalFrame: ((Data) -> Void)?
+    var onTerminalGrantMessage: ((String, Data) -> Void)?
     var isTrustedPeerEndpoint: ((String) -> Bool)?
     var onPeerConnected: ((String) -> Void)?
     var onPeerDisconnected: ((String) -> Void)?
@@ -51,6 +52,12 @@ final class IrohFabricPeer: ObservableObject {
     private struct SendQueueKey: Hashable {
         let remoteID: String
         let channel: UInt8
+    }
+
+    private struct PendingTerminalGrant {
+        let endpointID: String
+        let continuation: CheckedContinuation<TerminalGrantResponse, Error>
+        var timeoutTask: Task<Void, Never>?
     }
 
     private struct PendingMovement {
@@ -73,6 +80,7 @@ final class IrohFabricPeer: ObservableObject {
     private var reliableSendTails: [SendQueueKey: Task<Void, Never>] = [:]
     private var reliableSendTokens: [SendQueueKey: UUID] = [:]
     private var reliableSendTasks: [SendQueueKey: [UUID: Task<Void, Never>]] = [:]
+    private var pendingTerminalGrants: [String: PendingTerminalGrant] = [:]
     private var pendingMovements: [String: PendingMovement] = [:]
     private var movementSendTasks: [String: Task<Void, Never>] = [:]
     private var movementSendTokens: [String: UUID] = [:]
@@ -130,6 +138,7 @@ final class IrohFabricPeer: ObservableObject {
         acceptTask?.cancel()
         acceptTask = nil
         cancelQueuedSends()
+        failTerminalGrantRequests()
         stopDiagnosticsTimer()
 
         let connectedIDs = connections.keys.filter { !pairingOnlyConnections.contains($0) }
@@ -248,6 +257,7 @@ final class IrohFabricPeer: ObservableObject {
 
     func disconnect() {
         cancelQueuedSends()
+        failTerminalGrantRequests()
         let connectedIDs = connections.keys.filter { !pairingOnlyConnections.contains($0) }
         for connection in connections.values {
             connection.close()
@@ -315,6 +325,42 @@ final class IrohFabricPeer: ObservableObject {
     @discardableResult
     func sendTerminal(_ payload: Data) -> Bool {
         sendReliable(payload, channel: .terminal)
+    }
+
+    func requestTerminalGrant(
+        _ request: TerminalGrantRequest,
+        from endpointID: String
+    ) async throws -> TerminalGrantResponse {
+        guard isTrustedPeerEndpoint?(endpointID) == true,
+              connections[endpointID] != nil else {
+            throw TerminalGrantExchangeError.peerMismatch
+        }
+        let payload = try TerminalGrantExchangeMessage.request(request).encode()
+        return try await withCheckedThrowingContinuation { continuation in
+            guard pendingTerminalGrants[request.requestId] == nil else {
+                continuation.resume(throwing: TerminalGrantExchangeError.invalidMessage)
+                return
+            }
+            pendingTerminalGrants[request.requestId] = PendingTerminalGrant(
+                endpointID: endpointID,
+                continuation: continuation
+            )
+            guard sendReliable(payload, channel: .terminalGrant, to: endpointID) else {
+                resolveTerminalGrant(
+                    request.requestId,
+                    result: .failure(TerminalGrantExchangeError.routeUnavailable)
+                )
+                return
+            }
+            pendingTerminalGrants[request.requestId]?.timeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.resolveTerminalGrant(
+                    request.requestId,
+                    result: .failure(TerminalGrantExchangeError.timedOut)
+                )
+            }
+        }
     }
 
     func sendPairing(_ payload: Data) -> Bool {
@@ -523,6 +569,11 @@ final class IrohFabricPeer: ObservableObject {
                 onTerminalFrame?(payload)
                 return
             }
+            if channel == .terminalGrant {
+                onTerminalGrantMessage?(remoteID, payload)
+                resolveTerminalGrantMessage(payload, from: remoteID)
+                return
+            }
             do {
                 guard let event = try IrohFabricInputCodec.decodeReliable(message) else { return }
                 onInputEvent?(event)
@@ -538,8 +589,54 @@ final class IrohFabricPeer: ObservableObject {
         }
     }
 
+    private func resolveTerminalGrantMessage(_ payload: Data, from endpointID: String) {
+        guard let message = try? TerminalGrantExchangeMessage.decode(payload) else { return }
+        switch message {
+        case .grant(let response):
+            guard pendingTerminalGrants[response.requestId]?.endpointID == endpointID else { return }
+            resolveTerminalGrant(response.requestId, result: .success(response))
+        case .refusal(let refusal):
+            guard pendingTerminalGrants[refusal.requestId]?.endpointID == endpointID else { return }
+            resolveTerminalGrant(
+                refusal.requestId,
+                result: .failure(TerminalGrantExchangeError.providerRefused(refusal.message))
+            )
+        case .request:
+            break
+        }
+    }
+
+    private func resolveTerminalGrant(
+        _ requestID: String,
+        result: Result<TerminalGrantResponse, Error>
+    ) {
+        guard let pending = pendingTerminalGrants.removeValue(forKey: requestID) else { return }
+        pending.timeoutTask?.cancel()
+        pending.continuation.resume(with: result)
+    }
+
+    private func failTerminalGrantRequests(endpointID: String? = nil) {
+        let requestIDs = pendingTerminalGrants.compactMap { requestID, pending in
+            endpointID == nil || pending.endpointID == endpointID ? requestID : nil
+        }
+        for requestID in requestIDs {
+            resolveTerminalGrant(
+                requestID,
+                result: .failure(TerminalGrantExchangeError.peerMismatch)
+            )
+        }
+    }
+
     private func removeConnection(_ id: String) {
         guard connections.removeValue(forKey: id) != nil else { return }
+        for requestID in pendingTerminalGrants.compactMap({
+            $0.value.endpointID == id ? $0.key : nil
+        }) {
+            resolveTerminalGrant(
+                requestID,
+                result: .failure(TerminalGrantExchangeError.peerMismatch)
+            )
+        }
         let wasPairingOnly = pairingOnlyConnections.remove(id) != nil
         cancelQueuedSends(for: id)
         receiveTasks.removeValue(forKey: id)?.cancel()

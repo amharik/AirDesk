@@ -251,6 +251,13 @@ private final class StubLeaseFabric: IrohFabricInputRouting {
     }
 
     func sendInput(_ event: InputEvent) -> Bool { true }
+
+    func requestTerminalGrant(
+        _ request: TerminalGrantRequest,
+        from endpointID: String
+    ) async throws -> TerminalGrantResponse {
+        throw TerminalGrantExchangeError.routeUnavailable
+    }
 }
 
 @MainActor

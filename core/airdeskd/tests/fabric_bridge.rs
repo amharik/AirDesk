@@ -5,8 +5,8 @@ use std::thread;
 use std::time::Duration;
 
 use airdeskd::{
-    Clock, Daemon, DaemonConfig, FabricBridge, PtyConfig, PtySpawner, SpawnedPty, TERMINAL_ALPN,
-    TERMINAL_CHANNEL, TerminalFrame, TerminalFrameType,
+    Clock, Daemon, DaemonConfig, FabricBridge, PtyConfig, PtySpawner, SpawnedPty, TerminalFrame,
+    TerminalFrameType, TERMINAL_ALPN, TERMINAL_CHANNEL,
 };
 use iroh::endpoint::presets;
 use iroh::{Endpoint, RelayMode};
@@ -171,7 +171,10 @@ async fn fabric_bridge_closes_untrusted_peers_before_opening_the_daemon_socket()
     .serve(bridge_endpoint.clone());
 
     let client_endpoint = bind_loopback().await;
-    let connection = client_endpoint.connect(bridge_addr, TERMINAL_ALPN).await.unwrap();
+    let connection = client_endpoint
+        .connect(bridge_addr, TERMINAL_ALPN)
+        .await
+        .unwrap();
     tokio::time::timeout(Duration::from_secs(5), connection.closed())
         .await
         .expect("untrusted connection should be closed");
@@ -207,18 +210,29 @@ async fn fabric_bridge_hands_authenticated_endpoint_identity_to_the_daemon() {
     let bridge_endpoint = bind_loopback().await;
     let bridge_addr = bridge_endpoint.addr();
     let bridge_socket = socket_path.clone();
-    let router = FabricBridge::new(
+    let trusted_peers = airdeskd::TrustedPeerRegistry::new(vec![
+        (peer_id, "controller-device".to_string()),
+    ]);
+    let router = FabricBridge::with_registry(
         move || UnixStream::connect(&bridge_socket),
-        vec![(peer_id, "controller-device".to_string())],
+        trusted_peers.clone(),
     )
     .serve(bridge_endpoint.clone());
-    let connection = client_endpoint.connect(bridge_addr, TERMINAL_ALPN).await.unwrap();
+    let connection = client_endpoint
+        .connect(bridge_addr, TERMINAL_ALPN)
+        .await
+        .unwrap();
 
     let attach = TerminalFrame::attach("s1", "client-iroh", "lease-1", 0);
     send_wire(&connection, &attach.encode().unwrap()).await;
     let response = receive_frame(&connection).await;
     assert_eq!(response.frame_type, TerminalFrameType::Attached);
     assert_eq!(state.spawns.load(Ordering::SeqCst), 1);
+
+    trusted_peers.replace(Vec::new());
+    tokio::time::timeout(Duration::from_secs(2), connection.closed())
+        .await
+        .expect("revoked peer connections should be closed promptly");
 
     connection.close(0u32.into(), b"test-done");
     client_endpoint.close().await;

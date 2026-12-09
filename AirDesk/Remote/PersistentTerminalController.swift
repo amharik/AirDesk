@@ -77,6 +77,10 @@ final class PersistentTerminalController: ObservableObject {
         try await session.attach(after: resumeFrom)
     }
 
+    func updateGrant(_ grantToken: String) async {
+        await session.updateLeaseId(grantToken)
+    }
+
     func write(_ data: Data) async throws {
         try await session.write(data)
     }

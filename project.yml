@@ -59,6 +59,8 @@ targets:
         buildPhase: resources
       - path: docs/planning/implementation-handover.md
         buildPhase: resources
+      - path: docs/planning/sec-03-handover.md
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.airdesk.ios
@@ -145,6 +147,7 @@ targets:
           - AdPairRelayBridge.swift
       - path: AirDesk/Fabric/IrohFabricChannel.swift
       - path: AirDesk/Fabric/IrohFabricConfiguration.swift
+      - path: AirDesk/Remote/TerminalGrantExchange.swift
       - path: AirDesk/Fabric/IrohFabricTransport.swift
       - path: AirDesk/Input/InputEvent.swift
       - path: AirDesk/Protocol/PackedMovementFrame.swift

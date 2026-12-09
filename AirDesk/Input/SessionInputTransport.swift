@@ -4,6 +4,10 @@ import Foundation
 protocol IrohFabricInputRouting: AnyObject {
     var isConnected: Bool { get }
     func sendInput(_ event: InputEvent) -> Bool
+    func requestTerminalGrant(
+        _ request: TerminalGrantRequest,
+        from endpointID: String
+    ) async throws -> TerminalGrantResponse
 }
 
 extension IrohFabricPeer: IrohFabricInputRouting {}

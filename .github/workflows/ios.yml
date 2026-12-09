@@ -51,7 +51,7 @@ jobs:
       - name: Run iOS tests
         run: |
           set -o pipefail
-          ./scripts/ci-ios.sh 2>&1 | tee /tmp/ci-ios.log
+          bash ./scripts/ci-ios.sh 2>&1 | tee /tmp/ci-ios.log
       - name: Report iOS failures
         if: failure()
         run: |
@@ -84,7 +84,7 @@ jobs:
       - name: Run iOS UI flow tests (${{ matrix.name }})
         run: |
           set -o pipefail
-          AIRDESK_DESTINATION="${{ matrix.destination }}" ./scripts/ci-ios-uitests.sh 2>&1 | tee /tmp/ci-ios-uitests.log
+          AIRDESK_DESTINATION="${{ matrix.destination }}" bash ./scripts/ci-ios-uitests.sh 2>&1 | tee /tmp/ci-ios-uitests.log
       - name: Report UI flow failures (${{ matrix.name }})
         if: failure()
         run: |

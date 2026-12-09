@@ -140,6 +140,37 @@ final class FabricTerminalDriverTests: XCTestCase {
         XCTAssertFalse(driver.isRunning)
     }
 
+    func testExpiredGrantRefreshesBeforeWritingAndUpdatesWireLease() async throws {
+        let transport = DriverScriptedTransport()
+        let driver = FabricTerminalDriver(transport: transport, ackStore: DriverAckStore())
+        let route = TerminalRouteDescriptor(endpointId: "host-terminal", ticket: "ticket")
+        driver.descriptor = FabricTerminalDescriptor(
+            sessionId: "term-device",
+            clientId: "device-1",
+            leaseId: "cose1.old",
+            grantExpiresAt: Date().addingTimeInterval(600),
+            route: route
+        )
+        driver.grantRefresher = {
+            TerminalGrantResponse(
+                requestId: "refresh-1",
+                grantToken: "cose1.refreshed",
+                expiresAtEpochMilliseconds: UInt64((Date().timeIntervalSince1970 + 120) * 1_000),
+                route: route
+            )
+        }
+        try await driver.start(configuration: nil)
+        driver.descriptor?.grantExpiresAt = Date().addingTimeInterval(10)
+        driver.write(Data("ls\\n".utf8))
+        try await Task.sleep(nanoseconds: 20_000_000)
+
+        let recorded = await transport.recorded()
+        XCTAssertTrue(recorded.contains {
+            $0.frameType == .data && $0.leaseId == "cose1.refreshed"
+        })
+        driver.stop()
+    }
+
     func testWriteFailureSurfacesOnFailureAndStopsRunning() async throws {
         final class FailingTransport: PersistentTerminalTransport, @unchecked Sendable {
             var onEvent: ((RemoteTerminalEvent) -> Void)?
