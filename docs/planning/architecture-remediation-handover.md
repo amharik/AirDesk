@@ -13,9 +13,20 @@ Updated: 2026-12-08
 ## Approved decisions
 
 - Provider-issued signed terminal grants over a dedicated authenticated fabric channel. Authenticated endpoint IDs map to paired device IDs; terminal-frame `client_id` is never caller identity. Retain the journal. Retain and report native codec fallback. Use “control token” vocabulary while preserving existing wire names.
-- Install `airdeskd` and `airdeskd-fabric` as separate embedded per-user helpers, managed as per-user LaunchAgents through Apple `SMAppService`.
+- The owner retained Mac App Store distribution with a sandboxed app and sandboxed helpers, and selected investigation of a different sandbox-compatible terminal backend before packaging. Earlier helper packaging and per-user `SMAppService` LaunchAgents remain an intended direction only if the backend and sandbox lifecycle are qualified. This does not authorize a Developer ID distribution target.
 - For this SEC-03 version, keep Ed25519 COSE grants and sign in the Mac app process using the existing device identity. Send signatures, never private-key bytes, to the daemon. The existing CryptoKit key is a Keychain generic-password item loaded into the signer process; it is not a Secure Enclave non-exportable key.
-- PQ key establishment is separate from grant authentication. Any later PQ signature migration must be versioned and require both classical and PQ signatures during a hybrid transition, never “either”.
+
+## Mac App Store terminal-backend gate
+
+Apple documents bundled `SMAppService` LaunchAgents and sandboxed command-line helpers, but the App Sandbox entitlement set has no documented PTY/device-node access grant. The documentation reviewed does not establish whether `posix_openpt`/`forkpty` works in a sandboxed helper, so do not assume the current `airdeskd` shell PTY can run in a Mac App Store build. Running an arbitrary shell also needs App Review policy review. The app-to-agent socket location and required App Group entitlement are not implemented. The owner chose to keep the Mac App Store target and first investigate an alternative sandbox-compatible terminal backend; do not package the current PTY daemon or switch distribution targets based on assumption.
+
+Read-only backend findings:
+
+- Wanix 0.4.0-rc2 is already bundled and runs in `AirDeskMac/MacWanixRuntime.swift` inside WKWebView. It provides a virtual WASM-hosted `rc` shell and terminal stream, not a POSIX PTY. Its `#task/<id>/term/data` stream is an in-memory full-duplex pipe with one consumer, with no tee/replay. Remote multi-client attachment would need AirDesk-side fan-out/replay; resize semantics and shell/process survival after WebView reload are not provided and must not be claimed.
+- `just-bash` 3.6.0 is used only for offline/local preview. Its `Bash.exec()` is batch-oriented, returns output after the script completes, accepts stdin up front, resets shell state per call, and provides neither an interactive persistent session nor a PTY. It is not a terminal-backend candidate without substantial new semantics.
+- A Wanix terminal-stream prototype is now implemented locally but has not been built or run. On the Mac only, the desktop forces the existing WTerm frontend to remain the single reader of Wanix's in-memory pipe, copies its raw output to `MacWanixRuntime`, and routes native input through the same WTerm writer. `MacWanixTerminalStream` adds bounded in-process fan-out/replay with an explicit replay-gap event. This is not a network transport and only works while the desktop Terminal app is mounted; its teardown/WebView-restart behavior does not preserve the shell. The added macOS tests cover replay/fan-out and a WKWebView command round trip, but no test result is available yet. The repository's macOS verification runs on GitHub Actions; these working-tree changes have not been pushed, and no push was authorized. Sandbox execution, remote-load behavior, true resize semantics, process survival and production multi-client attachment remain unqualified.
+
+The selected network topology remains: `airdeskd-fabric` is the network-facing terminal endpoint; the Mac app sends the authenticated endpoint ID/ticket to iOS, which establishes a separate terminal connection. PQ key establishment is separate from grant authentication. Any later PQ signature migration must be versioned and require both classical and PQ signatures during a hybrid transition, never “either”.
 
 ## Implemented locally
 
@@ -33,13 +44,19 @@ Changes included in this local follow-up commit:
 - `core/airdeskd/src/main.rs` and `core/airdeskd/tests/daemon.rs`: require an issuer key at executable startup and test malformed/unauthenticated requests are denied before PTY access.
 - `docs/ADR.md`, `docs/architecture/security-model.md`, `docs/research/post-quantum-device-transport-and-grants.md`, `docs/planning/architecture-remediation.md`, and `milestones.md`: accurately record the signer caveat, PQ recommendation, current implementation and remaining gates.
 
+Uncommitted Mac App Store backend prototype:
+
+- `AirDeskMac/MacWanixTerminalStream.swift` provides bounded replay, fan-out to up to eight in-process subscribers, and an explicit replay-gap event when requested output has expired or a subscriber falls behind.
+- `AirDeskMac/MacWanixRuntime.swift` accepts bounded Base64 output messages from the WebKit bridge and writes bounded input to the mounted WTerm bridge. The Mac-injected flag selects WTerm; the shared `apps.js` change is mirrored in the Android asset copy and is inert unless the Mac-only flag is set.
+- `AirDeskMacTests/MacWanixTerminalStreamTests.swift` adds stream unit tests and a real bundled-WKWebView command round-trip test. These tests have not been executed. The prototype does not implement `airdeskd-fabric` routing, authenticated device grants, terminal resize, headless operation, or survival after the Terminal app/WebView exits.
+
 ## SEC-03 blockers and next work
 
-1. Add a dedicated authenticated fabric grant request/response channel, bind each request to the transport endpoint-to-device mapping, and deliver the Mac-signed grant to the terminal client.
-2. Implement the asynchronous authenticated host grant request in `AirDesk/Session/SessionCoordinator.swift`; it currently fails closed for `.airdeskd` and retains local authorization only for SSH. Carry the signed grant in `FabricTerminalDriver` and handle its expiry/reconnect lifecycle.
+1. Implement the selected transport boundary before wiring a grant request: `AppEnvironment.fabric` currently uses ALPN `airdesk/fabric/1`, while `airdeskd-fabric` is a separate process/endpoint using `airdesk/terminal-fabric/0`; there is no routed terminal path today. The chosen topology is for the Mac app to send the authenticated endpoint ID/ticket to iOS, which then establishes a separate terminal connection to `airdeskd-fabric`. Keep the authenticated requester endpoint-to-device mapping authoritative across both paths.
+2. Add the dedicated authenticated grant request/response exchange on the chosen route, bind each request to the paired-device mapping, and deliver the Mac-signed grant to the terminal client. Implement the asynchronous host request in `AirDesk/Session/SessionCoordinator.swift`; it currently fails closed for `.airdeskd` and retains local authorization only for SSH. Carry the signed grant in `FabricTerminalDriver` and handle its expiry/reconnect lifecycle.
 3. Replace the static `--grant-issuer` key and `airdeskd-fabric` CLI peer maps with safe, dynamic pairing-registry issuer/mapping updates and immediate trust-revocation enforcement.
-4. Package and sign both helper binaries, register/manage their per-user LaunchAgents through `SMAppService`, and wire secure socket paths and lifecycle/restart behavior.
-5. Run Rust format/clippy/tests and Mac/iOS tests, add end-to-end tests for peer matching, refusal, expiry/replay, revocation and denial-before-PTY, and qualify the Mac host flow. Do not push without fresh explicit authorization for these changes.
+4. Verify and assess the uncommitted Wanix stream prototype before treating Wanix as a backend candidate: run the macOS integration test, qualify shell bytes through WTerm, measure native bridge/backpressure behavior, and determine how resizing, terminal lifetime independent of the visible app, reconnect, and multiple remote clients should work. The prototype has no separate Iroh terminal route and does not survive terminal-app/WebView termination. Keep the current PTY daemon unshipped in the Mac App Store target unless its sandbox behavior is directly qualified. Design helper packaging/signing, per-user `SMAppService` lifecycle, App Group IPC and restart behavior only after a backend meets accepted terminal semantics.
+5. Run Rust format/clippy/tests and Mac/iOS tests, add end-to-end tests for peer matching, refusal, expiry/replay, revocation and denial-before-terminal-start, and qualify the Mac host flow. Do not push without fresh explicit authorization for these changes.
 
 Useful checks when a permitted CI run is available:
 

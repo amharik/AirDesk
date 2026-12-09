@@ -29,9 +29,19 @@ AES-256-GCM remains suitable as the symmetric payload cipher; the migration pres
 | Apple native networking | Apple documents hybrid TLS key exchange in iOS/iPadOS/macOS 26 and later. CryptoKit's ML-KEM and ML-DSA APIs are also 26-generation APIs. | The app supports older deployment targets and uses Iroh FFI; Apple URLSession/Network.framework behavior does not automatically upgrade Iroh's independent QUIC/TLS stack. |
 | Android | Conscrypt provides ML-KEM and hybrid TLS support in recent releases, but the Android platform does not guarantee one Conscrypt version across all devices. | Runtime/provider feature detection is necessary; do not treat the Android OS version alone as evidence of PQ negotiation. |
 | Browser | Browser TLS can negotiate PQ with a supporting server, but standard WebCrypto does not yet provide a portable ML-KEM API across browsers. | Browser TLS protects that TLS hop only. App-layer AD-PAIR-1 and workspace key wrapping remain classical until a portable implementation is available and tested. |
-| Iroh | Iroh 1.4.1 has a `tls-aws-lc-rs` feature, and its documented PQ route uses AWS-LC plus rustls `prefer-post-quantum`. The default `tls-ring` provider does not negotiate PQ. | `core/airdeskd` currently pins Iroh 1.4.1 with default features; `project.yml` pins prebuilt IrohLib 1.2.0. A daemon-only feature flip would not cover iOS/Android FFI peers, and the negotiated group is not currently surfaced as AirDesk diagnostics. |
+| Iroh | Iroh 1.4.1 documents PQ preference through AWS-LC, rustls `prefer-post-quantum`, an explicit `CryptoProvider`, and an ordered KEX group list. Its default `tls-ring` provider does not negotiate PQ. | `core/airdeskd` pins default-feature Iroh 1.4.1; iOS/macOS and Android consume separate Iroh FFI 1.2.0 artifacts with no provider-selection or negotiated-group API. No universal rollout is safe yet. |
 | Pairing and identity | AD-PAIR-1 uses SPAKE2+ over P-256 with classical Ed25519/P-256 transcript signatures. Iroh endpoint identities are Ed25519. | PQ KEX alone does not make pairing or peer authentication PQ-resistant. Retain the current authentication checks and mark their quantum limitation accurately. |
 | Workspace sync | Sync payloads use AES-GCM-256 with key grants/rotation. | Symmetric encryption remains; the open issue is key establishment and authenticating grants/rotations, not the AES-GCM envelope. |
+
+## Exact Iroh 1.4.1 / FFI feasibility
+
+The pinned endpoints do not currently share an observable PQ-capable configuration:
+
+- `core/airdeskd/Cargo.toml` pins `iroh = 1.4.1` with defaults. `core/airdeskd/Cargo.lock` resolves `rustls 0.23.46` with `ring`, not AWS-LC. Iroh 1.4.1 defaults to `tls-ring`; its PQ route requires disabling defaults, enabling `tls-aws-lc-rs`, and directly configuring an AWS-LC `CryptoProvider` whose `kx_groups` put `X25519MLKEM768` first while retaining classical groups for relay/discovery compatibility. Rustls' `prefer-post-quantum` must also be enabled explicitly because Iroh disables rustls defaults. Preference is not enforcement: a classical peer negotiates classical X25519.
+- The Swift and Kotlin peers use the prebuilt `IrohLib` / `iroh-android` 1.2.0 artifacts. Upstream iroh-ffi v1.2.0 declares default-feature Iroh 1.0.0 and exports no crypto-provider, TLS-policy, or negotiated-key-exchange-group controls. The exact binary internals were not inspected, but the published build configuration uses Iroh's ring default. The Rust daemon's group diagnostic cannot attest to these FFI peers.
+- The research patch `research/iroh-ffi-1.4.patch` changes dependency versions but adds no AWS-LC feature or rustls provider configuration; applying it alone would still be classical-only. `core/airdesk-ffi` is AirDesk's separate UniFFI core library and does not configure Iroh.
+- Iroh 1.4.1's underlying `noq` handshake metadata can expose the negotiated `NamedGroup` to Rust consumers, but only with matching `noq`/rustls versions and a connection handshake-data downcast. The pinned foreign-language wrapper does not expose equivalent data.
+- AWS-LC is a new native cross-compilation dependency for the Apple slices and Android ABIs. The existing release artifacts, build scripts, and platform interop must all be rebuilt and qualified together. No transport feature is enabled in this change because doing it only on the Rust helper would leave the shipped app peers classical and unobservable.
 
 ## Implementation sequence
 
@@ -54,7 +64,9 @@ AES-256-GCM remains suitable as the symmetric payload cipher; the migration pres
 - WICG, Modern Algorithms in the Web Cryptography API (community draft, not a W3C Standard): https://wicg.github.io/webcrypto-modern-algos/
 - Iroh, Post-quantum key exchange: https://www.iroh.computer/blog/iroh-post-quantum-handshakes
 - Iroh 1.4.1 Cargo features: https://raw.githubusercontent.com/n0-computer/iroh/v1.4.1/iroh/Cargo.toml
-- Rustls 0.23 feature definitions: https://raw.githubusercontent.com/rustls/rustls/v/0.23.35/rustls/Cargo.toml
+- Iroh 1.4.1 PQ-preferred example: https://raw.githubusercontent.com/n0-computer/iroh/v1.4.1/iroh/examples/prefer-pq-key-exchange.rs
+- Rustls 0.23.46 feature definitions: https://raw.githubusercontent.com/rustls/rustls/v/0.23.46/rustls/Cargo.toml
 - Iroh FFI 1.2.0 dependency manifest: https://raw.githubusercontent.com/n0-computer/iroh-ffi/v1.2.0/Cargo.toml
+- Iroh FFI 1.2.0 endpoint API: https://raw.githubusercontent.com/n0-computer/iroh-ffi/v1.2.0/src/endpoint.rs
 
 This is an implementation-oriented platform survey, not a cryptographic audit or a claim that each vendor feature was exercised on physical devices. Confirm actual negotiated groups against the exact shipped artifacts before claiming PQ protection.

@@ -25,9 +25,12 @@ enum MacDesktopRuntimeState: Equatable {
 final class MacWanixRuntime: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var state: MacDesktopRuntimeState = .stopped
     @Published private(set) var errorMessage: String?
+    @Published private(set) var terminalBackendReady = false
 
     let webView: WKWebView
     var onStateChange: ((MacDesktopRuntimeState, String?) -> Void)?
+
+    private let terminalOutputStream = MacWanixTerminalStream()
 
     private let messageProxy: MacRuntimeMessageProxy
     private var generation = 0
@@ -70,6 +73,8 @@ final class MacWanixRuntime: NSObject, ObservableObject, WKNavigationDelegate {
     func stop() {
         generation += 1
         remoteInputSequence = 0
+        terminalBackendReady = false
+        terminalOutputStream.reset()
         readyTimeoutTask?.cancel()
         readyTimeoutTask = nil
         sessionId = ""
@@ -89,6 +94,24 @@ final class MacWanixRuntime: NSObject, ObservableObject, WKNavigationDelegate {
         }
         let encoded = eventData.base64EncodedString()
         let script = "window.AirDeskBridge && window.AirDeskBridge.receive(JSON.parse(atob('\(encoded)')));"
+        webView.evaluateJavaScript(script)
+        return true
+    }
+
+    func terminalEvents(after sequence: UInt64 = 0) -> AsyncStream<MacWanixTerminalStreamEvent> {
+        terminalOutputStream.events(after: sequence)
+    }
+
+    @discardableResult
+    func sendTerminalInput(_ data: Data) -> Bool {
+        guard state == .running,
+              terminalBackendReady,
+              !data.isEmpty,
+              data.count <= MacWanixTerminalStream.maximumChunkBytes else {
+            return false
+        }
+        let encoded = data.base64EncodedString()
+        let script = "window.AirDeskMacTerminal && window.AirDeskMacTerminal.writeBase64 && window.AirDeskMacTerminal.writeBase64('" + encoded + "') === true"
         webView.evaluateJavaScript(script)
         return true
     }
@@ -135,6 +158,17 @@ final class MacWanixRuntime: NSObject, ObservableObject, WKNavigationDelegate {
             recoveryAttempts = 0
             errorMessage = nil
             updateState(.running)
+        case "terminalReady":
+            terminalBackendReady = true
+        case "terminalStopped":
+            terminalBackendReady = false
+        case "terminalOutput":
+            guard let encoded = body["data"] as? String,
+                  encoded.utf8.count <= 44_000,
+                  let data = Data(base64Encoded: encoded),
+                  terminalOutputStream.publish(data) != nil else {
+                return
+            }
         case "error":
             fail((body["message"] as? String) ?? "The Wanix desktop reported an error.")
         case "state":
@@ -152,6 +186,8 @@ final class MacWanixRuntime: NSObject, ObservableObject, WKNavigationDelegate {
     private func beginLoad(recovering: Bool) {
         generation += 1
         remoteInputSequence = 0
+        terminalBackendReady = false
+        terminalOutputStream.reset()
         let loadGeneration = generation
         sessionId = UUID().uuidString.lowercased()
         errorMessage = nil
@@ -220,6 +256,7 @@ final class MacWanixRuntime: NSObject, ObservableObject, WKNavigationDelegate {
         window.AIRDESK_APPEARANCE = "dark";
         window.AIRDESK_DEVICE_NAME = \(Self.jsString(deviceName));
         window.AIRDESK_NATIVE = true;
+        window.AIRDESK_MAC_TERMINAL_BACKEND = true;
         window.AIRDESK_UITEST_PROBE = false;
         """
         controller.addUserScript(WKUserScript(
@@ -230,6 +267,8 @@ final class MacWanixRuntime: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     private func recoverAfterWebProcessExit() {
+        terminalBackendReady = false
+        terminalOutputStream.reset()
         readyTimeoutTask?.cancel()
         readyTimeoutTask = nil
         guard recoveryAttempts < 2 else {
@@ -252,6 +291,7 @@ final class MacWanixRuntime: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     private func fail(_ message: String) {
+        terminalBackendReady = false
         readyTimeoutTask?.cancel()
         readyTimeoutTask = nil
         errorMessage = message

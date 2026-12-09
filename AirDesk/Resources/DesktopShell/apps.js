@@ -53,6 +53,27 @@
   }
 
   var remoteTerminalConfig = window.AIRDESK_REMOTE_TERMINAL || null;
+  var macTerminalBridgeEnabled = window.AIRDESK_MAC_TERMINAL_BACKEND === true;
+
+  function postMacTerminalMessage(type, payload) {
+    if (!macTerminalBridgeEnabled) return false;
+    var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.airdesk;
+    var api = window.AD;
+    if (!handler || typeof handler.postMessage !== 'function' || !api) return false;
+    var message = {
+      version: 1,
+      type: type,
+      sessionId: String(api.sessionId || ''),
+      generation: Number(api.generation || 0)
+    };
+    if (payload) Object.keys(payload).forEach(function (key) { message[key] = payload[key]; });
+    try {
+      handler.postMessage(message);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
 
   function bytesToBase64(bytes) {
     var binary = '';
@@ -497,7 +518,7 @@
       mount: function (root, api) {
         var host = root.querySelector('[data-term-host]');
         var status = root.querySelector('[data-term-status]');
-        var wantsWTerm = useWTermTerminal();
+        var wantsWTerm = window.AIRDESK_MAC_TERMINAL_BACKEND === true || useWTermTerminal();
         var transcriptReplayed = false;
 
         function showStatus(text) {
@@ -750,6 +771,7 @@
           var queuedInput = [];
           var lineBuffer = '';
           var encoder = new TextEncoder();
+          var nativeTerminalAPI = null;
           var removalObserver = null;
           var resizeObserver = null;
           var fitFrame = 0;
@@ -872,6 +894,34 @@
             });
           }
 
+          if (macTerminalBridgeEnabled) {
+            nativeTerminalAPI = {
+              writeBase64: function (value) {
+                if (disconnected || typeof value !== 'string' || value.length > 44_000) return false;
+                try {
+                  var bytes = base64ToBytes(value);
+                  if (!bytes.length || bytes.length > 32 * 1_024) return false;
+                  sendBytes(bytes);
+                  return true;
+                } catch (error) {
+                  return false;
+                }
+              }
+            };
+            window.AirDeskMacTerminal = nativeTerminalAPI;
+          }
+
+          function publishNativeTerminalOutput(bytes) {
+            if (!macTerminalBridgeEnabled || !bytes || !bytes.length) return;
+            var view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+            var maximumChunkBytes = 32 * 1_024;
+            for (var offset = 0; offset < view.length; offset += maximumChunkBytes) {
+              if (!postMacTerminalMessage('terminalOutput', {
+                data: bytesToBase64(view.subarray(offset, Math.min(view.length, offset + maximumChunkBytes)))
+              })) break;
+            }
+          }
+
           function sendText(text) {
             if (disconnected) return;
             if (text.charAt(0) === '\x1b') {
@@ -933,6 +983,11 @@
               try { writer.close(); } catch (error) { /* already closed */ }
               writer = null;
             }
+            if (nativeTerminalAPI && window.AirDeskMacTerminal === nativeTerminalAPI) {
+              window.AirDeskMacTerminal = null;
+              postMacTerminalMessage('terminalStopped');
+            }
+            nativeTerminalAPI = null;
             if (engine) {
               try { engine.destroy(); } catch (error) { /* already destroyed */ }
               engine = null;
@@ -949,6 +1004,7 @@
               }
               probeTerminalData(result.value);
               engine.write(result.value);
+              publishNativeTerminalOutput(result.value);
               scheduleTranscriptCapture();
               pump();
             }).catch(function (error) {
@@ -1059,6 +1115,7 @@
             scheduleTranscriptCapture();
             debugLog('wterm.connected');
             api.notify('Terminal attached to live Wanix shell');
+            postMacTerminalMessage('terminalReady');
             removalObserver = new MutationObserver(function () {
               if (!target.isConnected) disconnect();
             });
