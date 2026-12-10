@@ -179,7 +179,9 @@ final class AdPairLiveSession: ObservableObject {
             }
             try await ensurePeerReady(requireTicket: false)
             guard operationID == operation else { return }
-            let admissionDeadline = parsed.offer.expiresAt
+            let admissionDeadline = Date(
+                timeIntervalSince1970: TimeInterval(parsed.offer.expiresAt) / 1_000
+            )
             pairingDeadline = admissionDeadline
             peer.beginPairingAdmission(until: admissionDeadline)
             try await peer.connect(

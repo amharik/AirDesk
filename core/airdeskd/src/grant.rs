@@ -617,7 +617,9 @@ mod tests {
         );
 
         let verifier = verifier(&secret);
-        verifier.verify(&token, REQUESTER, "term-requester", "write", 1_000).unwrap();
+        verifier
+            .verify(&token, REQUESTER, "term-requester", "write", 1_000)
+            .unwrap();
         let mut reused_id = claims();
         reused_id.workspace_id = "workspace-2".to_string();
         let collision = signed_token(&secret, &reused_id);

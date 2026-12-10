@@ -148,7 +148,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .getBoolean(FABRIC_AVAILABILITY_ENABLED, false)
     }
 
-    fun setFabricAvailabilityEnabled(enabled: Boolean) {
+    fun updateFabricAvailabilityEnabled(enabled: Boolean) {
         if (fabricAvailabilityEnabled == enabled) return
         fabricAvailabilityEnabled = enabled
         getApplication<Application>()

@@ -111,7 +111,7 @@ private fun SettingsRoot(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted && enableAfterNotificationPermission) {
-            viewModel.setFabricAvailabilityEnabled(true)
+            viewModel.updateFabricAvailabilityEnabled(true)
         }
         enableAfterNotificationPermission = false
     }
@@ -165,7 +165,7 @@ private fun SettingsRoot(
                             enableAfterNotificationPermission = true
                             notificationPermissionRequest.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
-                            viewModel.setFabricAvailabilityEnabled(enabled)
+                            viewModel.updateFabricAvailabilityEnabled(enabled)
                         }
                     },
                 )

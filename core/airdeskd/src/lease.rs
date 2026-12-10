@@ -179,8 +179,14 @@ impl LeaseRegistry {
             if fields.keys().any(|key| {
                 !matches!(
                     *key,
-                    "id" | "workspace" | "application" | "requester" | "session"
-                        | "operations" | "expires_at" | "revoked" | "cap_uri"
+                    "id" | "workspace"
+                        | "application"
+                        | "requester"
+                        | "session"
+                        | "operations"
+                        | "expires_at"
+                        | "revoked"
+                        | "cap_uri"
                 )
             }) {
                 return Err(LeaseError::Parse(index + 1));
@@ -257,7 +263,10 @@ impl fmt::Display for LeaseError {
                 write!(formatter, "LeaseDenied: caller identity is required")
             }
             Self::RequesterMismatch => {
-                write!(formatter, "LeaseDenied: caller does not match the requester")
+                write!(
+                    formatter,
+                    "LeaseDenied: caller does not match the requester"
+                )
             }
             Self::Revoked => write!(formatter, "LeaseRevoked: the lease was revoked"),
             Self::Expired => write!(formatter, "LeaseExpired: the lease expired"),
