@@ -167,8 +167,8 @@ fn parse_grant_issuer(value: &str) -> Result<(String, [u8; 32]), String> {
     let mut public_key = [0u8; 32];
     for (index, pair) in encoded_key.as_bytes().chunks_exact(2).enumerate() {
         let text = std::str::from_utf8(pair).map_err(|_| "invalid grant issuer key".to_string())?;
-        public_key[index] = u8::from_str_radix(text, 16)
-            .map_err(|_| "invalid grant issuer key".to_string())?;
+        public_key[index] =
+            u8::from_str_radix(text, 16).map_err(|_| "invalid grant issuer key".to_string())?;
     }
     Ok((device_id.to_string(), public_key))
 }

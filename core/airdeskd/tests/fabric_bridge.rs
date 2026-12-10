@@ -210,9 +210,8 @@ async fn fabric_bridge_hands_authenticated_endpoint_identity_to_the_daemon() {
     let bridge_endpoint = bind_loopback().await;
     let bridge_addr = bridge_endpoint.addr();
     let bridge_socket = socket_path.clone();
-    let trusted_peers = airdeskd::TrustedPeerRegistry::new(vec![
-        (peer_id, "controller-device".to_string()),
-    ]);
+    let trusted_peers =
+        airdeskd::TrustedPeerRegistry::new(vec![(peer_id, "controller-device".to_string())]);
     let router = FabricBridge::with_registry(
         move || UnixStream::connect(&bridge_socket),
         trusted_peers.clone(),

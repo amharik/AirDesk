@@ -5,9 +5,9 @@ use std::thread;
 use std::time::Duration;
 
 use airdeskd::{
-    handle_connection, Clock, Daemon, DaemonConfig, PtyConfig, PtyHandle, PtySpawner, ReplayBuffer,
-    LeaseError, LeaseRegistry, SpawnedPty, TerminalFrame, TerminalFrameType, TerminalLease,
-    UnixPtySpawner,
+    handle_connection, Clock, Daemon, DaemonConfig, LeaseError, LeaseRegistry, PtyConfig,
+    PtyHandle, PtySpawner, ReplayBuffer, SpawnedPty, TerminalFrame, TerminalFrameType,
+    TerminalLease, UnixPtySpawner,
 };
 use std::io::Write;
 use std::os::unix::net::UnixStream;
@@ -273,7 +273,9 @@ fn writes_and_resizes_require_an_attached_client() {
 
     let mut write = TerminalFrame::request(TerminalFrameType::Data, "s1", "client", "lease-1");
     write.data = b"ls\r".to_vec();
-    daemon.handle(write, Some("requester"), sync_channel(8).0).unwrap();
+    daemon
+        .handle(write, Some("requester"), sync_channel(8).0)
+        .unwrap();
     assert_eq!(&*fake.0.written.lock().unwrap(), b"ls\r");
 
     let mut resize = TerminalFrame::request(TerminalFrameType::Resize, "s1", "client", "lease-1");
