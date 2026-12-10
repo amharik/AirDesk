@@ -16,6 +16,8 @@ import com.airdesk.android.pairing.NonceStore
 import com.airdesk.android.pairing.PairingService
 import com.airdesk.android.pairing.PeerRegistry
 import com.airdesk.android.pairing.SharedPreferencesKeyValueStore
+import com.airdesk.android.sync.WorkspaceSyncBootstrap
+import com.airdesk.android.sync.WorkspaceSyncKeyStore
 import com.airdesk.android.sync.WorkspaceSyncManager
 import computer.iroh.IrohAndroid
 import kotlinx.coroutines.CoroutineScope

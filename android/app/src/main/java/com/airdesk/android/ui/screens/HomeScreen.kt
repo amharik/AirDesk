@@ -482,8 +482,8 @@ private fun PeerRow(peer: PeerRecord, onRevoke: () -> Unit) {
 }
 
 @Composable
-private fun QrCodeImage(value: String) {
-    val qrValue = value
+private fun QrCodeImage(qrCode: String) {
+    val qrValue = qrCode
     var encodingFinished by remember(qrValue) { mutableStateOf(false) }
     val bitmap by produceState<Bitmap?>(initialValue = null, key1 = qrValue) {
         val rendered = withContext(Dispatchers.Default) {

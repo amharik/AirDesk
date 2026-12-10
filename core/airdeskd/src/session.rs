@@ -149,13 +149,7 @@ impl Daemon {
                 .ok_or_else(|| TerminalError::Grant(TerminalGrantError::InvalidToken))?;
             let token = token_from_lease_id(encoded_token).map_err(TerminalError::Grant)?;
             return verifier
-                .verify(
-                    &token,
-                    caller_device_id,
-                    &frame.session_id,
-                    operation,
-                    now,
-                )
+                .verify(&token, caller_device_id, &frame.session_id, operation, now)
                 .map(|_| ())
                 .map_err(TerminalError::Grant);
         }

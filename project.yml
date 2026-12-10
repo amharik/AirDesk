@@ -159,7 +159,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.airdesk.mac
         PRODUCT_NAME: AirDesk
         PRODUCT_MODULE_NAME: AirDeskMac
-        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        MACOSX_DEPLOYMENT_TARGET: "14.5"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         ENABLE_APP_SANDBOX: YES

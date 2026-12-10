@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{self, BufReader, Cursor, Read, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::mpsc::sync_channel;
@@ -214,8 +214,6 @@ fn verify_peer_credentials(stream: &UnixStream) -> io::Result<()> {
     }
     Ok(())
 }
-
-
 
 #[cfg(test)]
 mod tests {
